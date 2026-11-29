@@ -103,7 +103,7 @@ def work():
             'https://api.github.com/repos/artmanul7/easycast/releases/latest', headers=UA), timeout=20).read())
         tag = rel['tag_name'].lstrip('v')
         assets = {a['name']: (a['browser_download_url'], a.get('size', 0)) for a in rel['assets']}
-        name = next(n for n in assets if n.startswith('easycast-') and n.endswith('.tar.gz'))
+        name = 'easycast-' + tag + '-bananaos-aarch64.tar.gz'
         state['title'] = 'Installing EasyCast ' + tag
         url, size = assets[name]
         with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(W / name, 'wb') as f:

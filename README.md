@@ -73,14 +73,15 @@ Linux, and a GPU kernel module built for the kernel of the system.
 | Status | What |
 |---|---|
 | ✅ Tested | Anbernic RG DS Plus (RK3568, two screens) on BananaOS 0.5.2.2 and 0.5.3.4 (kernel 7.2.7-banana) |
-| 🧪 Community test | Anbernic RG DS on BananaOS 0.5.3.6 (kernel 7.2.7-banana). Vulkan worked on the top screen with a patched 0.2.8 binary. The 0.2.9 package is available for testing. |
+| 🧪 Community test | Anbernic RG DS on BananaOS 0.5.3.6 (kernel 7.2.7-banana). Vulkan worked on the top screen with a patched 0.2.8 binary. The 0.3.0 package includes that fix and awaits a hardware check on this model. |
 | ⚠️ Same chip, untested | the other handhelds in the list below, on BananaOS or any system once the GPU module fits its kernel |
 | ⚠️ One screen | untested, EasyCast was only tried on two screens |
 | ❌ Different chip | handhelds on RK3326, RK3399, RK3588, Allwinner (H700, A133) or Snapdragon/MediaTek (for example RG351, RG552, RG CubeXX, RG35XX, Trimui Brick, Retroid Pocket): another GPU, the bundled driver does not fit |
 
 Thanks to [@RockwellShah](https://github.com/RockwellShah) for fixing Vulkan support for the RG DS's 640x480
-panels and testing the fix on his handheld. See [PR #3](https://github.com/artmanul7/easycast/pull/3) and the
-[EasyCast 0.2.9 prerelease](https://github.com/artmanul7/easycast/releases/tag/v0.2.9).
+panels and testing the fix on his handheld ([PR #3](https://github.com/artmanul7/easycast/pull/3)).
+Thanks to [@Medard22](https://github.com/Medard22) for reporting the CHD startup failures and confirming that his games
+booted with the 0.3.0 test build on an RG DS Plus ([issue #2](https://github.com/artmanul7/easycast/issues/2)).
 
 ### Handhelds with the same chip (might work)
 

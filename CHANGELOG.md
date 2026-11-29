@@ -2,6 +2,11 @@
 
 Dead or Alive 2 heavy fight is the main speed test (frames per second on the RG DS Plus, native 640x480).
 
+## 0.3.0
+- Fix occasional CHD boot failures where EasyCast could report that `1ST_READ.BIN` was missing. Boot reads and asynchronous disc prefetching now share the same disc lock.
+- Thanks to [@Medard22](https://github.com/Medard22) for reporting the failures and testing the fix on an RG DS Plus ([issue #2](https://github.com/artmanul7/easycast/issues/2)).
+- Includes the 640x480 Vulkan panel support for the standard RG DS from 0.2.9.
+
 ## 0.2.9
 - The Vulkan DRM presenter accepts the 640x480 panel mode on the Anbernic RG DS alongside the 1024x768 mode on the RG DS Plus.
 - Thanks to [@RockwellShah](https://github.com/RockwellShah) for the fix and for testing Vulkan on the RG DS with a patched 0.2.8 binary ([PR #3](https://github.com/artmanul7/easycast/pull/3)).
