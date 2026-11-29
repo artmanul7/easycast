@@ -1,6 +1,6 @@
 // EasyCast 0.2.3 (Claude): read-ahead of the disc image. 14.11: single GD-ROM sector reads from the SD card took up
 // to 2.3 s (Crazy Taxi, DOA2, Shenmue) while the emulation thread waited. A background thread now reads the next
-// sectors after each request into a small cache (same Disc::ReadSectors code, serialized by one I/O mutex); a hit
+// sectors after each request into a small cache (same Disc::ReadSectors code); a hit
 // copies the data and restores the Q subchannel exactly as the direct read of that sector would have left it.
 // Only the host's waiting time changes; data, subchannel and emulated GD-ROM timing stay the same.
 // EASYCAST_DISC_PREFETCH=0 -> off. Journal: EASYCAST_DISC hits/misses/prefetched every ~10 s of reads.
@@ -26,7 +26,7 @@ static constexpr u32 MAX_CACHED = 2048;	// ~4-5 MB
 struct Sector { std::vector<u8> data; u8 subq[96]; };
 
 struct State {
-	std::mutex io;						// Disc access (one FILE*), the cache and the read-ahead target
+	std::mutex io;						// Disc lifetime for the worker, the cache and the read-ahead target
 	std::condition_variable cv;
 	std::thread worker;
 	bool stop = false, enabled = false, started = false;
@@ -126,9 +126,9 @@ inline u32 read(Disc *d, u8 *buff, u32 start, u32 count, u32 fmt, bool stopOnMis
 	{
 		if (st().enabled) {
 			std::lock_guard<std::mutex> lk(st().io);
-			return d->ReadSectors(start, count, buff, fmt, stopOnMiss);
+			return d->ReadSectors(start, count, buff, fmt, stopOnMiss, nullptr, q_subchannel);
 		}
-		return d->ReadSectors(start, count, buff, fmt, stopOnMiss);
+		return d->ReadSectors(start, count, buff, fmt, stopOnMiss, nullptr, q_subchannel);
 	}
 	State &s = st();
 	std::unique_lock<std::mutex> lk(s.io);
@@ -148,7 +148,7 @@ inline u32 read(Disc *d, u8 *buff, u32 start, u32 count, u32 fmt, bool stopOnMis
 		// run of misses: read it directly, exactly like before (updates q_subchannel itself)
 		u32 j = i + 1;
 		while (j < count && !s.cache.count(key(start + j, fmt))) j++;
-		d->ReadSectors(start + i, j - i, buff + i * fmt, fmt, false);
+		d->ReadSectors(start + i, j - i, buff + i * fmt, fmt, false, nullptr, q_subchannel);
 		s.misses += j - i;
 		i = j;
 	}

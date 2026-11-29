@@ -31,16 +31,10 @@ constexpr Disc* (*drivers[])(const char* path, std::vector<u8> *digest)
 static u8 q_subchannel[96];
 #include "easycast_disc.h"
 
-static bool convertSector(u8* in_buff , u8* out_buff , int from , int to,int sector)
+static bool convertSector(u8* in_buff, u8* out_buff, int from, int to)
 {
-	//get subchannel data, if any
 	if (from == 2448)
-	{
-		memcpy(q_subchannel, in_buff + 2352, 96);
 		from -= 96;
-	}
-	else
-		memset(q_subchannel, 0, sizeof(q_subchannel));
 
 	//if no conversion
 	if (to == from)
@@ -289,10 +283,11 @@ bool Disc::readSector(u32 FAD, u8 *dst, SectorFormat *sector_type, u8 *subcode, 
 
 u32 Disc::ReadSectors(u32 FAD, u32 count, u8* dst, u32 fmt, bool stopOnMiss, LoadProgress *progress, u8 *subq, bool *miss)
 {
-	u8 *subqOut = subq != nullptr ? subq : q_subchannel;	// EasyCast: read-ahead keeps its own subchannel
+	std::lock_guard<std::mutex> lock(readMutex);
+	u8 localSubq[sizeof(q_subchannel)];
+	u8 *subqOut = subq != nullptr ? subq : localSubq;
 	u8 temp[2448];
 	SectorFormat secfmt;
-	SubcodeFormat subfmt;
 
 	for (u32 i = 0; i < count; i++)
 	{
@@ -305,6 +300,7 @@ u32 Disc::ReadSectors(u32 FAD, u32 count, u8* dst, u32 fmt, bool stopOnMiss, Loa
 		}
 		if (FAD >= LeadOut.StartFAD && stopOnMiss)
 			return i;
+		SubcodeFormat subfmt = SUBFMT_NONE;
 		if (!readSector(FAD, temp, &secfmt, subqOut, &subfmt))
 		{
 			if (miss != nullptr)
@@ -312,11 +308,16 @@ u32 Disc::ReadSectors(u32 FAD, u32 count, u8* dst, u32 fmt, bool stopOnMiss, Loa
 			WARN_LOG(GDROM, "Sector Read miss FAD: %d", FAD);
 			memset(temp, 0, sizeof(temp));
 			secfmt = SECFMT_2352;
+			subfmt = SUBFMT_NONE;
 		}
+		if (secfmt == SECFMT_2448_MODE2)
+			memcpy(subqOut, temp + 2352, sizeof(localSubq));
+		else if (subfmt == SUBFMT_NONE)
+			memset(subqOut, 0, sizeof(localSubq));
 
 		//TODO: Proper sector conversions
 		if (secfmt == SECFMT_2352) {
-			convertSector(temp, dst, 2352, fmt, FAD);
+			convertSector(temp, dst, 2352, fmt);
 		}
 		else if (fmt == 2048 && secfmt == SECFMT_2336_MODE2) {
 			memcpy(dst, temp + 8, 2048);
@@ -330,7 +331,7 @@ u32 Disc::ReadSectors(u32 FAD, u32 count, u8* dst, u32 fmt, bool stopOnMiss, Loa
 		}
 		else if (fmt == 2048 && secfmt == SECFMT_2448_MODE2) {
 			// Pier Solar and the Great Architects
-			convertSector(temp, dst, 2448, fmt, FAD);
+			convertSector(temp, dst, 2448, fmt);
 		}
 		else {
 			WARN_LOG(GDROM, "ERROR: UNABLE TO CONVERT SECTOR. THIS IS FATAL. Format: %d Sector format: %d", fmt, secfmt);

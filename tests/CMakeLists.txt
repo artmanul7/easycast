@@ -22,6 +22,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         src/hw/modem/v42bisTest.cpp
         src/hw/sh4/modules/TimerTest.cpp
         src/imgread/CueTest.cpp
+        src/imgread/DiscReadTest.cpp
         src/imgread/GdiTest.cpp
         src/input/ButtonComboTest.cpp
         src/input/GamepadInputHandlingTest.cpp
