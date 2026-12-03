@@ -17,6 +17,7 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "gui.h"
+#include "easycast_controls_help.h"
 #include "easycast_update.h"
 #include "rend/osd.h"
 #include "cfg/cfg.h"
@@ -895,10 +896,18 @@ static void gui_display_content()
 
     static ImGuiTextFilter filter;
     IconButton settingsBtn(ICON_FA_GEAR, T("Settings"));
+#ifndef TARGET_UWP
+	IconButton exitBtn(ICON_FA_POWER_OFF, T("Exit"));
+	const float buttonsWidth = settingsBtn.width() + ImGui::GetStyle().ItemSpacing.x + exitBtn.width();
+#endif
 #if !defined(__ANDROID__) && !defined(TARGET_IPHONE) && !defined(TARGET_UWP) && !defined(__SWITCH__)
 	ImGui::SameLine(0, uiScaled(32));
-	filter.Draw(T("Filter"), ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x
-			- settingsBtn.width() - ImGui::GetStyle().ItemSpacing.x - ImGui::CalcTextSize(T("Filter")).x);
+	const float filterWidth = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2
+			- (gui_state == GuiState::SelectDisk ? settingsBtn.width() : buttonsWidth)
+			- ImGui::CalcTextSize(T("Filter")).x;
+	const bool filterOnNextLine = filterWidth < uiScaled(64.f);
+	if (!filterOnNextLine)
+		filter.Draw(T("Filter"), filterWidth);
 #endif
     if (gui_state != GuiState::SelectDisk)
     {
@@ -908,18 +917,16 @@ static void gui_display_content()
 		if (ImGui::Button(T("Load...")))
 			gui_load_game();
 		ImGui::SameLine();
-#elif defined(__SWITCH__)
-		IconButton exitBtn(ICON_FA_POWER_OFF, T("Exit"));
-		ImGui::SameLine(ImGui::GetContentRegionMax().x - settingsBtn.width()
-				- ImGui::GetStyle().ItemSpacing.x - exitBtn.width());
-		if (exitBtn.realize())
-			dc_exit();
-		ImGui::SameLine();
 #else
-		ImGui::SameLine(ImGui::GetContentRegionMax().x - settingsBtn.width());
+		ImGui::SameLine(ImGui::GetContentRegionMax().x - buttonsWidth);
 #endif
 		if (settingsBtn.realize())
 			gui_setState(GuiState::Settings);
+#ifndef TARGET_UWP
+		ImGui::SameLine();
+		if (exitBtn.realize())
+			dc_exit();
+#endif
     }
     else
     {
@@ -928,6 +935,10 @@ static void gui_display_content()
 		if (cancelBtn.realize())
 			gui_setState(GuiState::Commands);
     }
+#if !defined(__ANDROID__) && !defined(TARGET_IPHONE) && !defined(TARGET_UWP) && !defined(__SWITCH__)
+	if (filterOnNextLine)
+		filter.Draw(T("Filter"), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(T("Filter")).x - uiScaled(8.f));
+#endif
     ImGui::PopStyleVar();
 
     scanner.fetch_game_list();
@@ -1049,6 +1060,8 @@ static void gui_display_content()
     scrollWhenDraggingOnVoid();
     windowDragScroll();
 	ImGui::EndChild();
+	if (gui_state == GuiState::Main)
+		easycast_controls_help::showOnce();
 	ImGui::End();
 
     contentpath_warning_popup();

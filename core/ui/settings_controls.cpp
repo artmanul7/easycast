@@ -17,6 +17,7 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "settings.h"
+#include "easycast_controls_help.h"
 #include "gui.h"
 #include "IconsFontAwesome6.h"
 #include "input/gamepad_device.h"
@@ -1002,6 +1003,10 @@ static void gamepadSettingsPopup(const std::shared_ptr<GamepadDevice>& gamepad)
 void gui_settings_controls(std::array<bool, 4>& mapleDevicesChanges, std::array<std::array<bool, 2>, 4>& expDevicesChanges)
 {
 	uiLanguageHandler.init();
+
+	header(T("EasyCast controls"));
+	easycast_controls_help::draw();
+	ImGui::Spacing();
 
 	header(T("Physical Devices"));
     {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Add an Exit button to the game list that closes EasyCast and returns to BananaOS.
+- Show a controls guide once at first launch and keep it available under Settings → Controls.
+
 Dead or Alive 2 heavy fight is the main speed test (frames per second on the RG DS Plus, native 640x480).
 
 ## 0.3.0
