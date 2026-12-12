@@ -1,6 +1,7 @@
 #ifndef LIBRETRO
 #include "types.h"
 #include "emulator.h"
+#include "state_io.h"
 #include "hw/mem/addrspace.h"
 #include "cfg/cfg.h"
 #include "cfg/option.h"
@@ -207,7 +208,7 @@ static bool easycast_asyncSave()
 
 // compress + write one regular savestate file (takes ownership of data)
 static void easycast_writeState(void *data, size_t size, std::vector<u8> png, std::string filename, bool async,
-		std::chrono::steady_clock::time_point t0, double serializeMs)
+		std::chrono::steady_clock::time_point t0, double serializeMs, std::atomic<SaveResult> *result)
 {
 	hostfs::File *f = hostfs::storage().openFile(filename.c_str(), "wb");
 	if (f == nullptr)
@@ -215,6 +216,7 @@ static void easycast_writeState(void *data, size_t size, std::vector<u8> png, st
 		WARN_LOG(SAVESTATE, "Failed to save state - could not open %s for writing", filename.c_str());
 		os_notify(i18n::T("Cannot open save file"), 5000);
 		free(data);
+		if (result) *result = SaveResult::Failed;
 		return;
 	}
 	RZipFile zipFile;
@@ -226,7 +228,7 @@ static void easycast_writeState(void *data, size_t size, std::vector<u8> png, st
 	if (ok && zipFile.Open(f, true))
 	{
 		ok = zipFile.Write(data, size) == size;
-		zipFile.Close();
+		ok = zipFile.Close() && ok;
 	}
 	else
 	{
@@ -237,10 +239,11 @@ static void easycast_writeState(void *data, size_t size, std::vector<u8> png, st
 	double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	std::fprintf(stderr, "EASYCAST_SAVESTATE async=%d serialize_ms=%.0f total_ms=%.0f size=%zu ok=%d\n", async ? 1 : 0,
 			serializeMs, ms, size, ok ? 1 : 0);
+	if (result) *result = ok ? SaveResult::Saved : SaveResult::Failed;
 	if (ok)
 	{
 		NOTICE_LOG(SAVESTATE, "Saved state to %s size %d", filename.c_str(), (int)size);
-		os_notify(i18n::T("State saved"), 2000);
+		if (!result) os_notify(i18n::T("State saved"), 2000);
 	}
 	else
 	{
@@ -251,6 +254,12 @@ static void easycast_writeState(void *data, size_t size, std::vector<u8> png, st
 
 void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 {
+	dc_saveTracked(index, pngData, pngSize, nullptr);
+}
+
+void dc_saveTracked(int index, const u8 *pngData, u32 pngSize, std::atomic<SaveResult> *result)
+{
+	if (result) *result = SaveResult::Failed;
 	if (!dc_savestateAllowed())
 		return;
 
@@ -280,8 +289,15 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 			png.assign(pngData, pngData + pngSize);
 		std::string fname = hostfs::getSavestatePath(index, true);
 		std::lock_guard<std::mutex> lk(easycast_saveMutex);
-		easycast_saveThread = std::thread(easycast_writeState, data, (size_t)ser.size(), std::move(png), fname, true,
-				easycastT0, serMs);
+		if (result) *result = SaveResult::Writing;
+		try {
+			easycast_saveThread = std::thread(easycast_writeState, data, (size_t)ser.size(), std::move(png), fname, true,
+					easycastT0, serMs, result);
+		} catch (const std::system_error&) {
+			free(data);
+			if (result) *result = SaveResult::Failed;
+			os_notify(i18n::T("Error saving state"), 5000);
+		}
 		return;
 	}
 
@@ -328,12 +344,16 @@ void dc_savestate(int index, const u8 *pngData, u32 pngSize)
 		goto fail;
 	if (zipFile.Write(data, ser.size()) != ser.size())
 		goto fail;
-	zipFile.Close();
+	if (!zipFile.Close()) {
+		f = nullptr; // Close already released the file.
+		goto fail;
+	}
 #endif
 
 	free(data);
 	NOTICE_LOG(SAVESTATE, "Saved state to %s size %d", filename.c_str(), (int)ser.size());
-	os_notify(i18n::T("State saved"), 2000);
+	if (result) *result = SaveResult::Saved;
+	else os_notify(i18n::T("State saved"), 2000);
 	return;
 
 fail:
@@ -349,9 +369,17 @@ fail:
 
 void dc_loadstate(int index)
 {
+	dc_loadChecked(index);
+}
+
+bool dc_loadChecked(int index, void (*beforeRestore)())
+{
+	using Clock = std::chrono::steady_clock;
+	const auto begin = Clock::now();
 	easycast_savestate_wait();
 	if (!dc_savestateAllowed() || settings.raHardcoreMode)
-		return;
+		return false;
+	const auto ready = Clock::now();
 	u32 total_size = 0;
 
 	hostfs::File *f = nullptr;
@@ -375,7 +403,7 @@ void dc_loadstate(int index)
 	{
 		WARN_LOG(SAVESTATE, "Failed to load state - could not open %s for reading", filename.c_str());
 		os_notify(i18n::T("Save state not found"), 2000);
-		return;
+		return false;
 	}
 	SavestateHeader header;
 	if (f->read(&header, sizeof(header), 1) == 1)
@@ -419,9 +447,10 @@ void dc_loadstate(int index)
 			delete f;
 		else
 			zipFile.Close();
-		return;
+		return false;
 	}
 
+	const auto reading = Clock::now();
 	size_t read_size;
 	if (zipFile.rawFile() != nullptr)
 	{
@@ -438,12 +467,23 @@ void dc_loadstate(int index)
 		WARN_LOG(SAVESTATE, "Failed to load state - I/O error");
 		os_notify(i18n::T("Failed to load state"), 5000, i18n::T("I/O error"));
 		free(data);
-		return;
+		return false;
 	}
 
+	const auto unpacked = Clock::now();
+	if (std::getenv("EASYCAST_STATE_PROFILE")) std::fprintf(stderr, "STATE_UNPACKED\n");
+	bool loaded = false;
 	try {
 		Deserializer deser(data, total_size);
+		if (beforeRestore) beforeRestore();
 		emu.loadstate(deser);
+		loaded = true;
+		if (std::getenv("EASYCAST_STATE_PROFILE")) {
+			auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b-a).count(); };
+			const auto done = Clock::now();
+			std::fprintf(stderr, "STATE_LOAD wait=%.2f open=%.2f read=%.2f restore=%.2f total=%.2f\n",
+				ms(begin,ready), ms(ready,reading), ms(reading,unpacked), ms(unpacked,done), ms(begin,done));
+		}
 	    NOTICE_LOG(SAVESTATE, "Loaded state ver %d from %s size %d", deser.version(), filename.c_str(), total_size);
 		if (deser.size() != total_size)
 			// Note: this isn't true for RA savestates
@@ -454,6 +494,7 @@ void dc_loadstate(int index)
 	}
 
 	free(data);
+	return loaded;
 }
 
 time_t dc_getStateCreationDate(int index)

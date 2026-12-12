@@ -4,12 +4,16 @@
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <array>
+#include "ui/duo.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <poll.h>
 #include <dlfcn.h>
 #include <chrono>
 #include <stdexcept>
+#include "duo_drm.h"
 
 class EasycastDrmPresenter {
     void *lib = nullptr;
@@ -33,12 +37,12 @@ private:
         if (result != VK_SUCCESS) throw std::runtime_error(std::string(name)+" result="+std::to_string(result));
     }
     static void flipped(int, unsigned, unsigned, unsigned, void *p) { *static_cast<bool*>(p)=false; }
-    void waitFlip() {
-        if (!pending) return;
+    void waitForFlip(bool &flag) {
+        if (!flag) return;
         drmEventContext ec{}; ec.version=2; ec.page_flip_handler=flipped;
         auto handle=fn<int(*)(int,drmEventContext*)>("drmHandleEvent");
         const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
-        while(pending) {
+        while(flag) {
             if(std::chrono::steady_clock::now()>until) throw std::runtime_error("DRM page flip timed out");
             pollfd p{fd,POLLIN,0}; int r=poll(&p,1,100);
             if(r<0 && errno==EINTR) continue;
@@ -46,6 +50,8 @@ private:
             if(r>0 && handle(fd,&ec)) throw std::runtime_error("DRM event failed");
         }
     }
+    void waitFlip() { waitForFlip(pending); }
+    DuoDrm secondary;
 public:
     EasycastDrmPresenter(const char *screen) {
         try {
@@ -96,15 +102,23 @@ public:
             drmModeCrtc *old=getcrtc(fd,crtc);
             if(!old) throw std::runtime_error("Cannot save CRTC");
             saved=*old; freecrtc(old);
+            secondary.init(fd, lib, selected, crtc);
             fprintf(stderr,"EASYCAST_DRM screen=%s connector=%u crtc=%u %ux%u master acquired before Vulkan\n",selected==2?"top":"bottom",connector,crtc,mode.hdisplay,mode.vdisplay);
         } catch(...) { closeDrm(); throw; }
     }
-    ~EasycastDrmPresenter() { clear(); closeDrm(); }
+    ~EasycastDrmPresenter() {
+        clear();
+        secondary.restore();
+        closeDrm();
+    }
     void closeDrm() noexcept {
         if(fd>=0) { auto drop=reinterpret_cast<int(*)(int)>(dlsym(lib,"drmDropMaster")); if(drop)drop(fd); close(fd); fd=-1; }
         if(lib) { dlclose(lib); lib=nullptr; }
     }
     void clear() noexcept {
+        if (secondary.pending) {
+            try { waitForFlip(secondary.pending); } catch(...) {}
+        }
         if(modeset) {
             try { waitFlip(); } catch(const std::exception&e) { fprintf(stderr,"EASYCAST_DRM cleanup %s\n",e.what()); }
             auto set=reinterpret_cast<int(*)(int,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t*,int,drmModeModeInfo*)>(dlsym(lib,"drmModeSetCrtc"));
@@ -193,6 +207,7 @@ public:
             if(flip(fd,crtc,buffers.at(index).fb,DRM_MODE_PAGE_FLIP_EVENT,&pending)) throw std::runtime_error("DRM page flip failed");
             pending=true;
         }
+        secondary.present();
     }
     void waitFlipPublic() { waitFlip(); }
     bool isModeset() const { return modeset; }

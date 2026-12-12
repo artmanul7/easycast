@@ -1,4 +1,6 @@
+#include "ui/duo.h"
 #include "audiostream.h"
+#include "hw/aica/aica_thread.h"
 #include "cfg/option.h"
 #include "emulator.h"
 #include "easycast_diag.h"
@@ -51,6 +53,9 @@ AudioBackend *AudioBackend::getBackend(const std::string& slug)
 
 void WriteSample(s16 r, s16 l)
 {
+	#ifndef LIBRETRO
+	if (duo::muted.load(std::memory_order_relaxed)) r = l = 0;
+#endif
 	Buffer[writePtr].r = r * config::AudioVolume.dbPower();
 	Buffer[writePtr].l = l * config::AudioVolume.dbPower();
 
@@ -111,6 +116,11 @@ void TermAudio()
 {
 	if (currentBackend == nullptr)
 		return;
+
+	// SH4 has stopped, but AICA can still be delivering the last samples.
+	// Drain them before pausing the backend: a producer waiting for space
+	// cannot finish once the audio callback has been removed.
+	aica::thread::Sync drain;
 
 	// Save recording state before stopping
 	bool rec_started = audio_recording_started;

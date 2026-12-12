@@ -3,7 +3,9 @@
 // Default: emulation (SH4) alone on core 3, render/main thread on 0-2 (threads it creates later inherit 0-2,
 // so Mali/SDL/present threads stay off core 3), sound (AICA/ARM7) on core 1.
 #pragma once
-#if defined(__linux__)
+#if defined(__ANDROID__)
+namespace easycast_pin { inline void apply(const char*) {} }
+#elif defined(__linux__)
 #include <pthread.h>
 #include <sched.h>
 #include <cstdio>

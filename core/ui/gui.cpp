@@ -16,6 +16,8 @@
     You should have received a copy of the GNU General Public License
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "ui/duo.h"
+#include "state_io.h"
 #include "gui.h"
 #include "easycast_controls_help.h"
 #include "easycast_update.h"
@@ -112,6 +114,7 @@ static void emuEventCallback(Event event, void *)
 	case Event::Terminate:
 		GamepadDevice::load_system_mappings();
 		game_started = false;
+		duo::reset();
 		break;
 	default:
 		break;
@@ -339,9 +342,13 @@ static void gui_newFrame()
 
 	// shows a popup navigation window even in game because of the OSD
 	//io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, ((kcode[0] & DC_BTN_X) == 0));
-	io.AddKeyEvent(ImGuiKey_GamepadFaceRight, ((kcode[0] & DC_BTN_B) == 0));
+	// Do not turn the press that changed the option into a cancel event.
+	static bool swapped = false;
+	if ((kcode[0] & (DC_BTN_A | DC_BTN_B)) == (DC_BTN_A | DC_BTN_B))
+		swapped = duo::nintendo();
+	io.AddKeyEvent(ImGuiKey_GamepadFaceRight, (kcode[0] & (swapped ? DC_BTN_A : DC_BTN_B)) == 0);
 	io.AddKeyEvent(ImGuiKey_GamepadFaceUp, ((kcode[0] & DC_BTN_Y) == 0));
-	io.AddKeyEvent(ImGuiKey_GamepadFaceDown, ((kcode[0] & DC_BTN_A) == 0));
+	io.AddKeyEvent(ImGuiKey_GamepadFaceDown, (kcode[0] & (swapped ? DC_BTN_B : DC_BTN_A)) == 0);
 	io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, ((kcode[0] & DC_DPAD_LEFT) == 0));
 	io.AddKeyEvent(ImGuiKey_GamepadDpadRight, ((kcode[0] & DC_DPAD_RIGHT) == 0));
 	io.AddKeyEvent(ImGuiKey_GamepadDpadUp, ((kcode[0] & DC_DPAD_UP) == 0));
@@ -360,7 +367,7 @@ static void gui_newFrame()
 	ImGui::GetStyle().Colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.06f, 0.06f, 0.06f, 0.94f);
 
 	if (showOnScreenKeyboard != nullptr)
-		showOnScreenKeyboard(io.WantTextInput);
+		showOnScreenKeyboard(io.WantTextInput || duo::typing());
 	if (clearActiveIdNextFrame && io.WantTextInput)
 	{
 		ImGui::ClearActiveID();
@@ -512,12 +519,12 @@ static void getScreenshot(std::vector<u8>& data, int width = 0)
 	stbi_write_png_to_func(appendVectorData, &data, width, height, 3, &rawData[0], 0);
 }
 
-static void savestate()
+static void savestate(std::atomic<SaveResult> *result = nullptr)
 {
 	// TODO save state async: png compression, savestate file compression/write
 	std::vector<u8> pngData;
 	getScreenshot(pngData, 640);
-	dc_savestate(config::SavestateSlot, pngData.empty() ? nullptr : &pngData[0], pngData.size());
+	dc_saveTracked(config::SavestateSlot, pngData.empty() ? nullptr : &pngData[0], pngData.size(), result);
 	ImguiStateTexture savestatePic;
 	savestatePic.invalidate();
 }
@@ -838,7 +845,7 @@ static void gameTooltip(const std::string& tip)
 
 static bool gameImageButton(ImguiTexture& texture, const std::string& tooltip, ImVec2 size, const std::string& gameName)
 {
-	bool pressed = texture.button("##imagebutton", size, gameName);
+	bool pressed = texture.button("###libraryTile", size, gameName + "###libraryTile");
 	gameTooltip(tooltip);
 
     return pressed;
@@ -998,7 +1005,9 @@ static void gui_display_content()
 							pressed = gameImageButton(tex, game.name, responsiveBoxVec2, gameName);
 						}
 						else {
-							ImGui::Dummy(responsiveBoxVec2);
+							// Preserve the same navigation ID when clipped or loading art.
+							// ImGui can move focus and scroll without decoding unseen covers.
+							pressed = ImGui::Button("###libraryTile", responsiveBoxVec2);
 						}
 					}
 					else
@@ -1371,6 +1380,11 @@ void gui_display_ui()
 	}
 
 	gui_newFrame();
+	// NewFrame consumes Cancel on active widgets and dismisses non-modal popups.
+	// Remember their ownership before that happens to avoid closing two levels.
+	const bool settingsCanGoBack = gui_state == GuiState::Settings
+		&& !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)
+		&& !duo::typing();
 	ImGui::NewFrame();
 	error_msg_shown = false;
 	bool gui_open = gui_is_open();
@@ -1378,7 +1392,7 @@ void gui_display_ui()
 	switch (gui_state)
 	{
 	case GuiState::Settings:
-		gui_display_settings();
+		gui_display_settings(settingsCanGoBack && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
 		break;
 	case GuiState::Commands:
 		gui_display_commands();
@@ -1521,6 +1535,8 @@ void gui_draw_osd()
 	if (!settings.raHardcoreMode)
 		lua::overlay();
 	vgamepad::draw();
+    duo::drawStateStatus();
+    duo::gameDim();
     ImGui::Render();
 	uiThreadRunner.execTasks();
 }
@@ -1609,6 +1625,7 @@ void gui_refresh_files() {
 }
 
 void reset_vmus() {
+	duo::reset();
 	for (u32 i = 0; i < std::size(vmu_lcd_status); i++)
 		vmu_lcd_status[i] = false;
 }
@@ -1619,25 +1636,33 @@ void gui_error(const std::string& what) {
 	error_msg = what;
 }
 
-void gui_loadState(bool inRam)
+static bool loadStateImpl(bool inRam, void (*beforeRestore)() = nullptr)
 {
+	const auto t0 = getTimeMs();
 	const LockGuard lock(guiMutex);
 	if (gui_state == GuiState::Closed && dc_savestateAllowed())
 	{
 		try {
 			emu.stop();
-			if (inRam)
-				dc_loadstate(-2);  // special slot used for inRam states
-			else
-				dc_loadstate(config::SavestateSlot);
+			if (std::getenv("EASYCAST_STATE_PROFILE")) std::fprintf(stderr,"STATE_STOP ms=%u\n",unsigned(getTimeMs()-t0));
+			const bool loaded = dc_loadChecked(inRam ? -2 : config::SavestateSlot.get(),beforeRestore);
 			emu.start();
+			if (std::getenv("EASYCAST_STATE_PROFILE"))
+				std::fprintf(stderr, "STATE_GUI ms=%u\n", unsigned(getTimeMs()-t0));
+			return loaded;
 		} catch (const FlycastException& e) {
 			gui_stop_game(e.what());
 		}
 	}
+	return false;
 }
 
-void gui_saveState(bool stopRestart, bool inRam)
+void gui_loadState(bool inRam)
+{
+	loadStateImpl(inRam);
+}
+
+static void saveStateImpl(bool stopRestart, bool inRam, std::atomic<SaveResult> *result)
 {
 	const LockGuard lock(guiMutex);
 	if ((gui_state == GuiState::Closed || !stopRestart) && dc_savestateAllowed())
@@ -1649,7 +1674,7 @@ void gui_saveState(bool stopRestart, bool inRam)
 			if (inRam)
 				dc_savestate(-2);
 			else
-				savestate();
+				savestate(result);
 
 			if (stopRestart)
 				emu.start();
@@ -1660,6 +1685,11 @@ void gui_saveState(bool stopRestart, bool inRam)
 				WARN_LOG(COMMON, "gui_saveState: %s", e.what());
 		}
 	}
+}
+
+void gui_saveState(bool stopRestart, bool inRam)
+{
+	saveStateImpl(stopRestart, inRam, nullptr);
 }
 
 void gui_cycleSaveStateSlot(int step)
@@ -1756,3 +1786,6 @@ bool __cdecl Concurrency::details::_Task_impl_base::_IsNonBlockingThread() {
 	return false;
 }
 #endif
+
+#include "duo_impl.h"
+#include "duo_platform.h"

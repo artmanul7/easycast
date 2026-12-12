@@ -16,6 +16,7 @@
     You should have received a copy of the GNU General Public License
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "ui/duo.h"
 #include "settings.h"
 #include "gui.h"
 #include "IconsFontAwesome6.h"
@@ -204,7 +205,7 @@ static bool beginTabItem(const char *icon, const char *label) {
 	return ImGui::BeginTabItem((std::string(icon) + " " + label).c_str());
 }
 
-void gui_display_settings()
+void gui_display_settings(bool goBack)
 {
 	static std::array<bool, 4> mapleDevicesChanges;
 	static std::array<std::array<bool, 2>, 4> expDevicesChanges;
@@ -216,7 +217,7 @@ void gui_display_settings()
     		| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 	ImVec2 normal_padding = ImGui::GetStyle().FramePadding;
 
-    if (ImGui::Button(T("Done"), ScaledVec2(100, 30)))
+    if (ImGui::Button(T("Done"), ScaledVec2(100, 30)) || goBack)
     {
     	if (uiUserScaleUpdated)
     	{
@@ -286,7 +287,12 @@ void gui_display_settings()
 			gui_settings_general();
 			ImGui::EndTabItem();
 		}
-		if (beginTabItem(ICON_FA_GAMEPAD, T("Controls")))
+		if (beginTabItem(ICON_FA_DISPLAY, "Duo")) {
+            ImguiStyleVar _(ImGuiStyleVar_FramePadding, normal_padding);
+            duo::settingsTab();
+            ImGui::EndTabItem();
+        }
+        if (beginTabItem(ICON_FA_GAMEPAD, T("Controls")))
 		{
 			ImguiStyleVar _(ImGuiStyleVar_FramePadding, normal_padding);
 			gui_settings_controls(mapleDevicesChanges, expDevicesChanges);

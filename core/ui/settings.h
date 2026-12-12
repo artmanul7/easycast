@@ -24,7 +24,7 @@
 #include <array>
 using namespace i18n;
 
-void gui_display_settings();
+void gui_display_settings(bool goBack);
 void gui_settings_general();
 void applyCurrentTheme();
 void addContentPath(bool start);

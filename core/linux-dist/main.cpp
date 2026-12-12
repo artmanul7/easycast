@@ -231,6 +231,7 @@ static bool dumpCallback(const google_breakpad::MinidumpDescriptor& descriptor, 
 }
 #endif
 
+#include "ui/duo.h"
 int main(int argc, char* argv[])
 {
 	selfPath = argv[0];
@@ -280,7 +281,7 @@ int main(int argc, char* argv[])
 	flycast_term();
 	os_UninstallFaultHandler();
 
-	return 0;
+	return duo::restartRequested() ? 75 : 0;
 }
 
 [[noreturn]] void os_DebugBreak()

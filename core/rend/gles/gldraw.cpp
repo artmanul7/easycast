@@ -1,3 +1,4 @@
+#include "ui/duo.h"
 #include "glcache.h"
 #include "gles.h"
 #include "quad.h"
@@ -1085,7 +1086,7 @@ void drawVmusAndCrosshairs(int width, int height)
 	height = settings.display.height;
 	glViewport(0, 0, width, height);
 	glBindFramebuffer(GL_FRAMEBUFFER, gl.ofbo.origFbo);
-	const bool showVmus = config::FloatVMUs;
+	const bool showVmus = (config::FloatVMUs && !duo::showing());
 #else
 	const bool showVmus = true;
 #endif

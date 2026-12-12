@@ -15,6 +15,7 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "sdl_gamepad.h"
+#include "oslib/storage.h"
 #include "stdclass.h"
 #include "sdl_mappingparser.h"
 #include "oslib/i18n.h"
@@ -643,13 +644,36 @@ const char *SDLGamepad::get_axis_name(u32 code)
 	return nullptr;
 }
 
+// BananaOS supplies this file only for the built-in controller.
+// Read a fresh mapping so Restore defaults cannot reuse a user-edited cache entry.
+static std::shared_ptr<InputMapping> handheldDefaults(const std::string& name){
+#if defined(__linux__) && !defined(__ANDROID__)
+ const char *file=std::getenv("EASYCAST_FACTORY_PAD");
+ if(file && name=="retrogame_joypad"){
+  std::unique_ptr<hostfs::File> f(hostfs::storage().openFile(file,"r"));
+  if(f){
+   auto mapping=std::make_shared<InputMapping>();
+   mapping->load(f.get());
+   return mapping;
+  }
+ }
+#endif
+ return {};
+}
 std::shared_ptr<InputMapping> SDLGamepad::getDefaultMapping() {
+ if(auto mapping=handheldDefaults(_name))return mapping;
 	return std::make_shared<DefaultInputMapping<>>(sdl_controller);
 }
 
 void SDLGamepad::resetMappingToDefault(bool arcade, bool gamepad)
 {
 	NOTICE_LOG(INPUT, "Resetting SDL gamepad to default: %d %d", arcade, gamepad);
+	if (!arcade) {
+		if(auto mapping=handheldDefaults(_name)){
+			input_mapper=mapping;
+			return;
+		}
+	}
 	if (arcade)
 	{
 		if (gamepad)

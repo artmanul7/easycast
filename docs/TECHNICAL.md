@@ -21,11 +21,9 @@ the module's `vermagic` with `uname -r` (`compat.py`).
 
 ## Two screens
 
-The Arm driver's `VK_KHR_display` only sees the first DRM connector (the bottom panel on the RG DS Plus). EasyCast
-renders to an offscreen image and shows it with its own small DRM/KMS presenter on the panel chosen in
-Settings → Video (`core/rend/vulkan/drm_presenter.h`, `async_present.h`): the images are shared with DRM as dma-bufs
-(no CPU pixel copies) and the page flip runs in a separate thread, so the render thread never waits for it. The unused panel's backlight is switched off while a game runs.
-On a one-screen device this path is untested.
+Choose the game panel in **Settings → Duo**. The Vulkan presenter passes DMA buffers to DRM/KMS and handles page flips on a separate thread. The companion uses a second display controller on the same DRM device. It can start without a previous framebuffer and retries briefly if the controller is still starting. See `core/rend/vulkan/duo_drm.h` and [the Duo guide](DUO.md).
+
+A confirmed swap returns exit code 75. The launcher restores the panel state and restarts the emulator in the library within the same GPU driver session. The launcher also restores panel power and any brightness it controlled on final exit. Disabling the companion requests display blanking. Physical panel power savings have not been measured.
 
 ## Environment switches
 

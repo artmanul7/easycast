@@ -18,6 +18,7 @@
  */
 #include "settings.h"
 #include "easycast_controls_help.h"
+#include "duo.h"
 #include "gui.h"
 #include "IconsFontAwesome6.h"
 #include "input/gamepad_device.h"
@@ -1005,7 +1006,46 @@ void gui_settings_controls(std::array<bool, 4>& mapleDevicesChanges, std::array<
 	uiLanguageHandler.init();
 
 	header(T("EasyCast controls"));
+	duo::menuControls();
 	easycast_controls_help::draw();
+	if (ImGui::TreeNode("Hotkeys (current bindings)"))
+	{
+		for (int i = 0; i < GamepadDevice::GetGamepadCount(); ++i)
+		{
+			auto pad = GamepadDevice::GetGamepad(i);
+			if (!pad || pad->is_virtual_gamepad() || pad->maple_port() < 0)
+				continue;
+			auto mapping = pad->get_input_mapping();
+			if (!mapping) continue;
+			ImGui::SeparatorText(pad->name().c_str());
+			const Mapping keys[] = {
+				{EMU_BTN_MENU,"Menu"}, {EMU_BTN_ESCAPE,"Exit"}, {EMU_BTN_PAUSE,"Pause"},
+				{EMU_BTN_FFORWARD,"Fast forward"}, {EMU_BTN_LOADSTATE,"Load state"},
+				{EMU_BTN_SAVESTATE,"Save state"}, {EMU_BTN_NEXTSLOT,"Next slot"},
+				{EMU_BTN_PREVSLOT,"Previous slot"}, {EMU_BTN_SCREENSHOT,"Screenshot"},
+				{EMU_BTN_LOADSTATE_RAM,"Load from RAM"}, {EMU_BTN_SAVESTATE_RAM,"Save to RAM"},
+				{EMU_BTN_BRIGHT_UP,"Brighter"}, {EMU_BTN_BRIGHT_DOWN,"Dimmer"}
+			};
+			for (auto& action : keys) {
+				auto combo = mapping->get_button_combo(0, action.key);
+				if (combo.inputs.empty()) {
+					auto axis = mapping->get_axis_code(0, action.key);
+					auto def = InputMapping::InputDef::from_axis(axis.first, axis.second);
+					if (def.is_valid()) combo.inputs.insert_back(def);
+				}
+				std::string binding;
+				for (const auto& def : combo.inputs) {
+					const char *label = def.is_button() ? pad->get_button_name(def.code) : pad->get_axis_name(def.code);
+					if (!binding.empty()) binding += " + ";
+					binding += label ? std::string(label) : "#" + std::to_string(def.code);
+					binding += def.get_suffix();
+				}
+				if (!binding.empty()) ImGui::TextWrapped("%s   %s", action.name, binding.c_str());
+			}
+		}
+		ImGui::TextWrapped("To change a binding, open Physical Devices > Map > Emulator.");
+		ImGui::TreePop();
+	}
 	ImGui::Spacing();
 
 	header(T("Physical Devices"));

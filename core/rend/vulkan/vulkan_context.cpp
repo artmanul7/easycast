@@ -1,3 +1,4 @@
+#include "ui/duo.h"
 /*
     Created on: Oct 2, 2019
 
@@ -49,8 +50,20 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <algorithm>
 #include <cstring>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#define EASYCAST_DIRECT_DRM
 #include "drm_presenter.h"
-namespace config { extern Option<int> EasycastScreen; }
+namespace config { extern Option<int, false> EasycastScreen; }
+#endif
+
+static bool usesDirectDrm()
+{
+#ifdef EASYCAST_DIRECT_DRM
+	return easycastDrm != nullptr;
+#else
+	return false;
+#endif
+}
 
 void ReInitOSD();
 
@@ -403,7 +416,7 @@ bool VulkanContext::InitDevice()
 
 		// determine a queueFamilyIndex that supports present
 		// first check if the graphicsQueueFamilyIndex is good enough
-		presentQueueIndex = (easycastDrm || physicalDevice.getSurfaceSupportKHR(graphicsQueueIndex, GetSurface())) ? graphicsQueueIndex : queueFamilyProperties.size();
+		presentQueueIndex = (usesDirectDrm() || physicalDevice.getSurfaceSupportKHR(graphicsQueueIndex, GetSurface())) ? graphicsQueueIndex : queueFamilyProperties.size();
 		if (presentQueueIndex == queueFamilyProperties.size())
 		{
 			// the graphicsQueueFamilyIndex doesn't support present -> look for an other family index that supports both graphics and present
@@ -465,6 +478,7 @@ bool VulkanContext::InitDevice()
 
 		// Required swapchain extension
 		tryAddDeviceExtension(vk::KHRSwapchainExtensionName);
+#ifdef EASYCAST_DIRECT_DRM
         if (easycastDrm) {
             for (const char *name : {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier"})
                 if (!tryAddDeviceExtension(name)) {
@@ -475,6 +489,7 @@ bool VulkanContext::InitDevice()
             if (!easycastDrm->foreignQueue)
                 NOTICE_LOG(RENDERER, "EASYCAST_DRM no VK_EXT_queue_family_foreign: using VK_QUEUE_FAMILY_EXTERNAL");
         }
+#endif
 
 #ifdef VK_ENABLE_BETA_EXTENSIONS
 		tryAddDeviceExtension(vk::KHRPortabilitySubsetExtensionName);
@@ -700,7 +715,9 @@ void VulkanContext::CreateSwapChain()
 {
 	try
 	{
+#ifdef EASYCAST_DIRECT_DRM
 		easycastAsync.stop();
+#endif
 		device->waitIdle();
 
 		if (!drawFences.empty())
@@ -724,13 +741,16 @@ void VulkanContext::CreateSwapChain()
 		renderDone = false;
 
 		std::vector<vk::Image> swapChainImages;
+#ifdef EASYCAST_DIRECT_DRM
         if (easycastDrm) {
             presentFormat = vk::Format::eR8G8B8A8Unorm;
             swapChainImages = easycastDrm->create(*device, 3);
             SetWindowSize(easycastDrm->width(), easycastDrm->height());
             resized = false;
             swapInterval = 1;
-        } else {
+        } else
+#endif
+        {
         // Determine surface format and color-space
 		std::vector<vk::SurfaceFormatKHR> surfaceFormats = physicalDevice.getSurfaceFormatsKHR(GetSurface());
 
@@ -888,7 +908,7 @@ void VulkanContext::CreateSwapChain()
 	    // Render pass
 	    vk::AttachmentDescription attachmentDescription = vk::AttachmentDescription(vk::AttachmentDescriptionFlags(), presentFormat, vk::SampleCountFlagBits::e1,
 	    		vk::AttachmentLoadOp::eClear, vk::AttachmentStoreOp::eStore, vk::AttachmentLoadOp::eDontCare, vk::AttachmentStoreOp::eDontCare,
-				easycastDrm ? vk::ImageLayout::eColorAttachmentOptimal : vk::ImageLayout::eUndefined, easycastDrm ? vk::ImageLayout::eGeneral : vk::ImageLayout::ePresentSrcKHR);
+				usesDirectDrm() ? vk::ImageLayout::eColorAttachmentOptimal : vk::ImageLayout::eUndefined, usesDirectDrm() ? vk::ImageLayout::eGeneral : vk::ImageLayout::ePresentSrcKHR);
 
 	    vk::AttachmentReference colorReference(0, vk::ImageLayout::eColorAttachmentOptimal);
 	    vk::SubpassDescription subpass(vk::SubpassDescriptionFlags(), vk::PipelineBindPoint::eGraphics, nullptr, colorReference,
@@ -945,11 +965,13 @@ bool VulkanContext::init()
 #if defined(USE_SDL)
 	if (!sdl_recreate_window(SDL_WINDOW_VULKAN))
 		return false;
+#ifdef EASYCAST_DIRECT_DRM
     const char *directDrm = getenv("EASYCAST_DRM_PRESENT");
     if (directDrm && !strcmp(directDrm, "1")) {
         const char *screen = getenv("EASYCAST_SCREEN");
         easycastDrm = std::make_unique<EasycastDrmPresenter>(screen ? screen : (config::EasycastScreen == 1 ? "bottom" : "top"));
     }
+#endif
     uint32_t extensionsCount = 0;
     SDL_Vulkan_GetInstanceExtensions((SDL_Window *)window, &extensionsCount, NULL);
     extensions.resize(extensionsCount + extensions.size());
@@ -971,7 +993,7 @@ bool VulkanContext::init()
 	}
 
 #if defined(USE_SDL)
-    if (!easycastDrm) {
+    if (!usesDirectDrm()) {
     VkSurfaceKHR surface;
     if (SDL_Vulkan_CreateSurface((SDL_Window *)window, (VkInstance)*instance, &surface) == 0) {
 		term();
@@ -1024,9 +1046,14 @@ void VulkanContext::NewFrame()
 	if (!IsValid())
 		throw InvalidVulkanContext();
 	vk::Result res = vk::Result::eSuccess;
-    if (easycastDrm) currentImage = (currentImage + 1) % GetSwapChainSize();
-    else res = device->acquireNextImageKHR(*swapChain, UINT64_MAX, *imageAcquiredSemaphores[currentSemaphore], nullptr, &currentImage);
-    if (easycastDrm && EasycastAsyncPresent::enabled()) easycastAsync.waitFree(currentImage);
+#ifdef EASYCAST_DIRECT_DRM
+	if (easycastDrm) {
+		currentImage = (currentImage + 1) % GetSwapChainSize();
+		if (EasycastAsyncPresent::enabled())
+			easycastAsync.waitFree(currentImage);
+	} else
+#endif
+		res = device->acquireNextImageKHR(*swapChain, UINT64_MAX, *imageAcquiredSemaphores[currentSemaphore], nullptr, &currentImage);
 	if (res != vk::Result::eSuccess)
 		throw InvalidVulkanContext();
 	try {
@@ -1041,7 +1068,9 @@ void VulkanContext::NewFrame()
 	inFlightObjects[currentImage].clear();
 	vk::CommandBuffer commandBuffer = *commandBuffers[currentImage];
 	commandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+#ifdef EASYCAST_DIRECT_DRM
     if (easycastDrm) easycastDrm->barrier(commandBuffer, currentImage, graphicsQueueIndex, true);
+#endif
 	assert(!rendering);
 	rendering = true;
 }
@@ -1062,7 +1091,9 @@ void VulkanContext::EndFrame(vk::CommandBuffer overlayCmdBuffer)
 		return;
 	vk::CommandBuffer commandBuffer = *commandBuffers[currentImage];
 	commandBuffer.endRenderPass();
+#ifdef EASYCAST_DIRECT_DRM
     if (easycastDrm) easycastDrm->barrier(commandBuffer, currentImage, graphicsQueueIndex, false);
+#endif
 	commandBuffer.end();
 	vk::PipelineStageFlags wait_stage(vk::PipelineStageFlagBits::eColorAttachmentOutput);
 	std::vector<vk::CommandBuffer> allCmdBuffers;
@@ -1071,11 +1102,14 @@ void VulkanContext::EndFrame(vk::CommandBuffer overlayCmdBuffer)
 	allCmdBuffers.push_back(commandBuffer);
 	vk::SubmitInfo submitInfo(*imageAcquiredSemaphores[currentSemaphore], wait_stage, allCmdBuffers, *renderCompleteSemaphores[currentSemaphore]);
 	device->resetFences(*drawFences[currentImage]);
+#ifdef EASYCAST_DIRECT_DRM
 	if (easycastDrm) {
         vk::SubmitInfo direct;
         direct.setCommandBuffers(allCmdBuffers);
         graphicsQueue.submit(direct, *drawFences[currentImage]);
-    } else graphicsQueue.submit(submitInfo, *drawFences[currentImage]);
+    } else
+#endif
+		graphicsQueue.submit(submitInfo, *drawFences[currentImage]);
 	assert(rendering);
 	rendering = false;
 	renderDone = true;
@@ -1083,6 +1117,7 @@ void VulkanContext::EndFrame(vk::CommandBuffer overlayCmdBuffer)
 
 void VulkanContext::Present() noexcept
 {
+#ifdef EASYCAST_DIRECT_DRM
     if (easycastDrm) {
         if (renderDone) {
             try {
@@ -1102,6 +1137,7 @@ void VulkanContext::Present() noexcept
         }
         return;
     }
+#endif
 	if (renderDone)
 	{
 		try {
@@ -1232,7 +1268,7 @@ void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const
 	{
 		try {
 			NewFrame();
-			auto overlayCmdBuffer = PrepareOverlay(config::FloatVMUs, true);
+			auto overlayCmdBuffer = PrepareOverlay((config::FloatVMUs && !duo::showing()), true);
 			gui_draw_osd();
 			if (GetVendorID() == VulkanContext::VENDOR_NVIDIA && image)
 			{
@@ -1258,7 +1294,7 @@ void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const
 			if (lastFrameView) // Might have been nullified if swap chain recreated
 				DrawFrame(imageView, extent, aspectRatio);
 
-			DrawOverlay(settings.display.uiScale, config::FloatVMUs, true);
+			DrawOverlay(settings.display.uiScale, (config::FloatVMUs && !duo::showing()), true);
 			imguiDriver->renderDrawData(ImGui::GetDrawData(), false);
 			EndFrame(overlayCmdBuffer);
 			static_cast<BaseVulkanRenderer*>(renderer)->RenderVideoRouting();
@@ -1278,7 +1314,9 @@ void VulkanContext::PresentLastFrame()
 
 void VulkanContext::term()
 {
+#ifdef EASYCAST_DIRECT_DRM
 	easycastAsync.stop();
+#endif
 	lastFrameView = nullptr;
 	if (device && graphicsQueue)
 		WaitIdle();
@@ -1327,7 +1365,9 @@ void VulkanContext::term()
 	renderCompleteSemaphores.clear();
 	drawFences.clear();
 	allocator.Term();
+#ifdef EASYCAST_DIRECT_DRM
     easycastDrm.reset();
+#endif
 #ifndef USE_SDL
 	surface.reset();
 #else
@@ -1472,7 +1512,7 @@ void VulkanContext::DoSwapAutomation()
 
 bool VulkanContext::HasSurfaceDimensionChanged() const
 {
-    if (easycastDrm) return false;
+    if (usesDirectDrm()) return false;
 	vk::SurfaceCapabilitiesKHR surfaceCapabilities =
 			physicalDevice.getSurfaceCapabilitiesKHR(GetSurface());
 	vk::Extent2D swapchainExtent;

@@ -1,5 +1,9 @@
+#include "ui/duo.h"
+#if defined(__unix__) && !defined(LIBRETRO) && !defined(__ANDROID__)
+
 #include <csignal>
 extern volatile sig_atomic_t easycastExitRequested;
+#endif
 /*
 	Copyright 2020 flyinghead
 
@@ -43,6 +47,7 @@ bool mainui_rend_frame()
 
 	os_DoEvents();
 	os_UpdateInputState();
+	duo::update();
 
 	if (gui_is_open())
 	{
@@ -105,7 +110,9 @@ void mainui_loop(bool forceStart)
 
 	while (mainui_enabled)
 	{
+#if defined(__unix__) && !defined(LIBRETRO) && !defined(__ANDROID__)
 		if (easycastExitRequested) { easycastExitRequested = 0; dc_exit(); break; }
+#endif
 		fc_profiler::startThread("main");
 
 		if (mainui_rend_frame() && imguiDriver != nullptr)

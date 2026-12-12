@@ -14,6 +14,7 @@
 	 You should have received a copy of the GNU General Public License
 	 along with reicast.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "ui/duo.h"
 #include "osd.h"
 #include "stdclass.h"
 #ifdef LIBRETRO
@@ -29,6 +30,9 @@ void push_vmu_screen(int bus_id, int bus_port, u8* buffer)
 	int vmu_id = bus_id * 2 + bus_port;
 	if (vmu_id < 0 || vmu_id >= (int)std::size(vmu_lcd_data))
 		return;
+	#ifndef LIBRETRO
+	duo::publish(vmu_id, buffer);
+#endif
 	u32 *p = &vmu_lcd_data[vmu_id][0];
 	for (int i = 0; i < (int)std::size(vmu_lcd_data[vmu_id]); i++, buffer++)
 #ifdef LIBRETRO

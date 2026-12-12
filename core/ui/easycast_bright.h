@@ -6,7 +6,7 @@
 #include "cfg/option.h"
 
 namespace config {
-extern Option<int> EasycastScreen;			// 0 = top panel (backlight1), 1 = bottom (backlight0)
+extern Option<int, false> EasycastScreen;			// 0 = top panel (backlight1), 1 = bottom (backlight0)
 extern Option<int, false> EasycastBrightness;
 }
 

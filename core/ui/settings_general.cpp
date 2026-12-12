@@ -17,6 +17,7 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "settings.h"
+#include "duo.h"
 #include "gui.h"
 #include "IconsFontAwesome6.h"
 #include "mainui.h"
@@ -412,6 +413,11 @@ void gui_settings_general()
 		ImGui::Indent();
 		OptionCheckbox(T("Hardcore Mode"), config::AchievementsHardcoreMode,
 				T("Enable RetroAchievements hardcore mode. Using cheats and loading a state are not allowed in this mode."));
+#if !defined(__ANDROID__) && !defined(TARGET_IPHONE)
+		if (!achievements::isLoggedOn())
+			duo::loginField(T("Username"), &config::AchievementsUserName.get(), nullptr, 256);
+		else
+#endif
 		InputText(T("Username"), &config::AchievementsUserName.get(),
 				achievements::isLoggedOn() ? ImGuiInputTextFlags_ReadOnly : ImGuiInputTextFlags_None);
 		if (config::EnableAchievements)
@@ -429,7 +435,11 @@ void gui_settings_general()
 			else
 			{
 				static char password[256];
+#if defined(__ANDROID__) || defined(TARGET_IPHONE)
 				InputText(T("Password"), password, sizeof(password), ImGuiInputTextFlags_Password);
+#else
+				duo::loginField(T("Password"), nullptr, password, sizeof(password));
+#endif
 				if (futureLogin.valid())
 				{
 					if (futureLogin.wait_for(std::chrono::seconds::zero()) == std::future_status::timeout) {

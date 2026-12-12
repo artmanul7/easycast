@@ -1,4 +1,5 @@
 #include "ta_ctx.h"
+#include "easycast_fast.h"
 #include "spg.h"
 #include "cfg/option.h"
 #include "Renderer_if.h"
@@ -56,6 +57,10 @@ bool QueueRender(TA_context* ctx)
 		RenderCount++;
 		if (RenderCount % (config::SkipFrame + 1) != 0)
 			skipFrame = true;
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(LIBRETRO)
+		else if (easycast_fast::skipScreenDraw(ctx->rend.isRTT, config::EmulateFramebuffer))
+			skipFrame = true;
+#endif
 		else if (config::ThreadedRendering && rqueue != nullptr
 				&& (config::AutoSkipFrame == 0 || (config::AutoSkipFrame == 1 && SH4FastEnough)))
 			// The previous render hasn't completed yet so we wait.

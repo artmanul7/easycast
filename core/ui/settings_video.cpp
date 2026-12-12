@@ -20,10 +20,11 @@
 #include "gui.h"
 #include "wsi/context.h"
 
-namespace config { Option<int> EasycastScreen("easycast.Screen", 0); }
+namespace config { Option<int, false> EasycastScreen("easycast.Screen", 0); }
 namespace config { Option<int, false> EasycastBrightness("easycast.Brightness", 0); }	// EasyCast 0.2.8
 
 #include "easycast_bright.h"
+#include "duo.h"
 #include "oslib/oslib.h"
 #include "emulator.h"
 #include <algorithm>
@@ -33,7 +34,12 @@ namespace config { Option<int, false> EasycastBrightness("easycast.Brightness", 
 namespace easycast_bright {
 static std::string panelPath(const char *file)
 {
-	return std::string("/sys/class/backlight/") + (config::EasycastScreen == 1 ? "backlight0/" : "backlight1/") + file;
+	bool bottom = config::EasycastScreen == 1;
+#if defined(__linux__) && !defined(__ANDROID__)
+	// While the restart is pending, keep the current game's physical panel.
+	if (int dsi = duo::gameConnector()) bottom = dsi == 1;
+#endif
+	return std::string("/sys/class/backlight/") + (bottom ? "backlight0/" : "backlight1/") + file;
 }
 
 static int readInt(const std::string &path)
@@ -88,19 +94,6 @@ enum RenderAPI {
 
 void gui_settings_video()
 {
-    if (getenv("EASYCAST_DRM_PRESENT")) {
-        int selectedScreen = config::EasycastScreen;
-        if (ImGui::Combo("Screen (restart EasyCast)", &selectedScreen, "Top\0Bottom\0"))
-            config::EasycastScreen = selectedScreen;
-        int bright = config::EasycastBrightness > 0 ? (int)config::EasycastBrightness : easycast_bright::readPct();	// EasyCast 0.2.8
-        if (bright <= 0) bright = 50;
-        if (ImGui::SliderInt("Screen brightness", &bright, 5, 100, "%d%%"))
-            easycast_bright::set(bright);
-        ImGui::SameLine();
-        ShowHelpMarker("Brightness of the screen the game is on. In game: Select + D-Pad Up / Down. "
-                "The menu of the handheld keeps its own brightness.");
-    }
-
 	int renderApi;
 	bool perPixel;
 	switch (config::RendererType)
@@ -324,7 +317,7 @@ void gui_settings_video()
     			T("Modify the game so that it displays in 16:9 anamorphic format and use horizontal screen stretching. Only some games are supported."));
     	OptionSlider(T("Horizontal Stretching"), config::ScreenStretching, 100, 250,
     			T("Stretch the screen horizontally"), "%d%%");
-    	OptionCheckbox(T("Rotate Screen 90°"), config::Rotate90, T("Rotate the screen 90° counterclockwise"));
+	OptionCheckbox(T("Rotate Screen 90°"), config::Rotate90, T("Rotate the screen 90° counterclockwise"));
     }
 	if (perPixel)
 	{

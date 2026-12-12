@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- Add [Settings → Duo](docs/DUO.md) for a VMU dashboard, VMU-only mode, panel selection, brightness and themes on RG DS and RG DS Plus.
+- Support touchscreen controls, Hold and Toggle fast-forward, save and load confirmations, progress messages, and a charging indicator.
+- Improve first-launch display detection, save-state loading and D-pad scrolling. Add menu-only Nintendo buttons, Back to save settings and a current hotkey list.
+- Add an on-screen keyboard for RetroAchievements with touch, controller navigation and symbols.
+- Thank you to the community and all the testers who shared feedback and checked fixes on both handhelds.
+
 ## 0.3.1
 
 - Add an Exit button to the game list that closes EasyCast and returns to BananaOS.

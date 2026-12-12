@@ -17,7 +17,7 @@ GREEN, TEXT, DIM, BG = (90, 200, 90), (230, 235, 243), (150, 170, 190), (14, 22,
 
 
 class Screen:
-    """Both panels of the handheld (BananaOS SDL, side by side 2 x 1024 x 768): text, progress bar, button."""
+    """Show installation progress on the panels reported by BananaOS SDL."""
     def __init__(self):
         os.environ['SDL_VIDEODRIVER'] = 'dummy'; os.environ['SDL_BANANA_PANELS'] = 'side'
         s = c.CDLL('libSDL2-2.0.so.0'); t = c.CDLL('libSDL2_ttf-2.0.so.0'); P, I = c.c_void_p, c.c_int
@@ -25,6 +25,8 @@ class Screen:
             f = getattr(lib, name); f.restype = res; f.argtypes = list(args); return f
         class Color(c.Structure): _fields_ = [('r', c.c_uint8), ('g', c.c_uint8), ('b', c.c_uint8), ('a', c.c_uint8)]
         class Rect(c.Structure): _fields_ = [('x', I), ('y', I), ('w', I), ('h', I)]
+        class DisplayMode(c.Structure):
+            _fields_ = [('format', c.c_uint32), ('w', I), ('h', I), ('rate', I), ('data', P)]
         self.C, self.R = Color, Rect
         self.color = api(s, 'SDL_SetRenderDrawColor', I, P, c.c_uint8, c.c_uint8, c.c_uint8, c.c_uint8)
         self.clear = api(s, 'SDL_RenderClear', I, P); self.present = api(s, 'SDL_RenderPresent', None, P)
@@ -36,40 +38,56 @@ class Screen:
         self.copy = api(s, 'SDL_RenderCopy', I, P, P, P, c.POINTER(Rect))
         self.quit_fns = (api(s, 'SDL_Quit', None), api(t, 'TTF_Quit', None))
         if api(s, 'SDL_Init', I, c.c_uint32)(0x20) or api(t, 'TTF_Init', I)(): raise RuntimeError('SDL init failed')
-        win = api(s, 'SDL_CreateWindow', P, c.c_char_p, I, I, I, I, c.c_uint32)(b'EasyCast Installer', 0, 0, 2048, 768, 1)
+        mode = DisplayMode()
+        desktop_mode = api(s, 'SDL_GetDesktopDisplayMode', I, I, c.POINTER(DisplayMode))
+        if desktop_mode(0, c.byref(mode)) or mode.w <= 0 or mode.h <= 0:
+            raise RuntimeError('Could not read the display size')
+        panel_width = mode.w // 2 if mode.w >= mode.h * 2 else mode.w
+        self.offsets = (0, panel_width) if panel_width < mode.w else (0,)
+        self.scale = min(panel_width / 1024, mode.h / 768)
+        win = api(s, 'SDL_CreateWindow', P, c.c_char_p, I, I, I, I, c.c_uint32)(b'EasyCast Installer', 0, 0, mode.w, mode.h, 1)
+        if not win: raise RuntimeError('Could not open installer window')
         mk = api(s, 'SDL_CreateRenderer', P, P, I, c.c_uint32)
         self.r = mk(win, -1, 1) or mk(win, -1, 0)
         open_font = api(t, 'TTF_OpenFont', P, c.c_char_p, I)
-        self.big = open_font(b'/usr/share/banana/banana/fonts/Inter-Regular.ttf', 40)
-        self.font = open_font(b'/usr/share/banana/banana/fonts/Inter-Regular.ttf', 27)
+        self.big = open_font(b'/usr/share/banana/banana/fonts/Inter-Regular.ttf', self.px(40))
+        self.font = open_font(b'/usr/share/banana/banana/fonts/Inter-Regular.ttf', self.px(27))
         if not (self.r and self.big and self.font): raise RuntimeError('screen not available')
         try:
             self.fd = os.open('/dev/input/js0', os.O_RDONLY | os.O_NONBLOCK)
             while select.select([self.fd], [], [], 0)[0]: os.read(self.fd, 4096)
         except OSError: self.fd = None
 
+    def px(self, value):
+        return round(value * self.scale)
+
     def _line(self, font, s, x, y, rgb):
         surf = self.text(font, s.encode('utf-8'), self.C(*rgb, 255))
         if not surf: return
         tex = self.tex(self.r, surf); self.free(surf)
+        if not tex: return
         w, h = c.c_int(), c.c_int(); self.query(tex, None, None, c.byref(w), c.byref(h))
-        self.copy(self.r, tex, None, c.byref(self.R(x, y, min(w.value, 930), h.value))); self.dtex(tex)
+        if w.value:
+            fit = min(1.0, self.px(928) / w.value)
+            self.copy(self.r, tex, None, c.byref(self.R(x, self.px(y), round(w.value * fit), round(h.value * fit))))
+        self.dtex(tex)
 
     def draw(self, title, lines, progress=None, footer=''):
         self.color(self.r, *BG, 255); self.clear(self.r)
         tick = int(time.monotonic() * 8)
-        for x in (48, 1072):
+        for offset in self.offsets:
+            x = offset + self.px(48)
             self._line(self.big, title, x, 60, GREEN)
             for i, l in enumerate(lines): self._line(self.font, l, x, 160 + i * 44, TEXT)
             if progress is not None:      # bar 0..1, or None-busy animation (a moving green block)
-                self.color(self.r, 40, 55, 75, 255); self.fill(self.r, c.byref(self.R(x, 420, 900, 26)))
+                self.color(self.r, 40, 55, 75, 255); self.fill(self.r, c.byref(self.R(x, self.px(420), self.px(900), self.px(26))))
                 self.color(self.r, *GREEN, 255)
-                if progress >= 0: self.fill(self.r, c.byref(self.R(x, 420, int(900 * min(progress, 1)), 26)))
-                else: self.fill(self.r, c.byref(self.R(x + (tick * 30) % 760, 420, 140, 26)))
+                left, width = (0, 900 * min(progress, 1)) if progress >= 0 else ((tick * 30) % 760, 140)
+                self.fill(self.r, c.byref(self.R(x + self.px(left), self.px(420), self.px(width), self.px(26))))
                 for k in range(3):            # three dots that light up one after another
                     on = (tick // 2) % 3 == k
                     self.color(self.r, *(GREEN if on else (40, 55, 75)), 255)
-                    self.fill(self.r, c.byref(self.R(x + 420 + k * 34, 490, 18, 18)))
+                    self.fill(self.r, c.byref(self.R(x + self.px(420 + k * 34), self.px(490), self.px(18), self.px(18))))
             if footer: self._line(self.font, footer, x, 700, DIM)
         self.present(self.r)
         ev = c.create_string_buffer(64)
