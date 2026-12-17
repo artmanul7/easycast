@@ -2,7 +2,7 @@
 
 <h1 align="center">EasyCast 0.3.3</h1>
 
-**English** · [Русский](README.ru.md)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
 **Dreamcast on the Anbernic RG DS and RG DS Plus with BananaOS.** EasyCast is a fork of [Flycast 2.7](https://github.com/flyinghead/flycast). Play on either display and use the other as a live VMU, a touch dashboard or a larger LCD.
 
