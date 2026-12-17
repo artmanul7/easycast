@@ -23,6 +23,9 @@
 #include "oit_drawer.h"
 #include "oit_shaders.h"
 #include "oit_buffer.h"
+#include "reios/reios.h"
+extern void setOitDepthSession(bool enabled);
+extern bool ecDepth44(bool divPosZ);
 
 class OITVulkanRenderer final : public BaseVulkanRenderer
 {
@@ -31,7 +34,10 @@ public:
 	{
 		NOTICE_LOG(RENDERER, "OITVulkanRenderer::Init");
 		try {
-			oitBuffers.Init(viewport.width, viewport.height);
+			sessionEligible = eligible();
+            setOitDepthSession(sessionEligible);
+            NOTICE_LOG(RENDERER, "EasyCast Per Pixel fast depth=%d", int(ecDepth44(config::NativeDepthInterpolation)));
+            oitBuffers.Init(viewport.width, viewport.height);
 			textureDrawer.Init(&samplerManager, &oitShaderManager, &textureCache, &oitBuffers);
 			textureDrawer.SetCommandPool(&texCommandPool);
 
@@ -42,15 +48,17 @@ public:
 
 			return true;
 		} catch (const vk::SystemError& err) {
-			ERROR_LOG(RENDERER, "Vulkan system error: %s", err.what());
-			return false;
+			setOitDepthSession(false);
+            ERROR_LOG(RENDERER, "Vulkan system error: %s", err.what());
+            return false;
 		}
 	}
 
 	void Term() override
 	{
 		try {
-			DEBUG_LOG(RENDERER, "OITVulkanRenderer::Term");
+			setOitDepthSession(false);
+            DEBUG_LOG(RENDERER, "OITVulkanRenderer::Term");
 			GetContext()->WaitIdle();
 			texCommandPool.Term();
 			screenDrawer.Term();
@@ -67,7 +75,13 @@ public:
 	void Process(TA_context* ctx) override
 	{
 		try {
-			if (emulateFramebuffer != config::EmulateFramebuffer)
+			// A new title may reuse the OIT renderer. Never mix cached pipelines
+            // from different encodings, even if the frontend stayed in Per Pixel.
+            if (sessionEligible != eligible()) {
+                Term();
+                if (!Init()) throw RendererException("Vulkan depth setup failed");
+            }
+            if (emulateFramebuffer != config::EmulateFramebuffer)
 			{
 				screenDrawer.EndFrame();
 				VulkanContext::Instance()->WaitIdle();
@@ -148,6 +162,8 @@ private:
 	OITScreenDrawer screenDrawer;
 	OITTextureDrawer textureDrawer;
 	bool emulateFramebuffer = false;
+    bool sessionEligible = false;
+    static bool eligible() { return settings.platform.isConsole() && !ip_meta.isWindowsCE(); }
 };
 
 Renderer* rend_OITVulkan()

@@ -38,6 +38,7 @@ struct Pixel { \n\
 #define DST_ALPHA			6 \n\
 #define INVERSE_DST_ALPHA	7 \n\
  \n\
+#if !defined(EC_FAST_DEPTH) || EC_FAST_DEPTH != 1 \n\
 void setFragDepth(float z) \n\
 { \n\
 #if DIV_POS_Z == 1 \n\
@@ -48,6 +49,7 @@ void setFragDepth(float z) \n\
 	gl_FragDepth = log2(1.0 + max(w, -0.999999)) / 34.0; \n\
 } \n\
 \n\
+#endif \n\
 struct PolyParam { \n\
 	int tsp_isp_pcw; \n\
 	int tsp1; \n\

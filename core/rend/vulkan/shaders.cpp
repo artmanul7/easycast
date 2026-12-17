@@ -23,6 +23,19 @@
 #include "compiler.h"
 #include "utils.h"
 
+#include "vulkan_context.h"
+
+// Fast Depth adapted from Flycastrophe #44. This state is owned by the render thread.
+static bool oitDepthSession = false;
+void setOitDepthSession(bool enabled) { oitDepthSession = enabled; }
+bool ecDepth44(bool divPosZ)
+{
+    const auto *context = VulkanContext::Instance();
+    return oitDepthSession && !divPosZ && context
+        && context->GetDepthFormat() == vk::Format::eD32SfloatS8Uint;
+}
+
+
 static const char VertexShaderSource[] = R"(
 layout (std140, set = 0, binding = 0) uniform VertexShaderUniforms
 {
@@ -56,7 +69,12 @@ void main()
 #if DIV_POS_Z != 1
 	vtx_uv.xy *= vpos.z;
 	vpos.w = 1.0;
-	vpos.z = 0.0;
+#if EC_FAST_DEPTH == 1
+    highp float iw = max(0.0, vpos.z);
+    vpos.z = iw <= 65536.0 ? iw * (1.0 / 131072.0) : 1.0 - 32768.0 / iw;
+#else
+    vpos.z = 0.0;
+#endif
 #endif
 	gl_Position = vpos;
 }
@@ -285,12 +303,14 @@ void main()
 
 	//color.rgb = vec3(gl_FragCoord.w * uniformBuffer.sp_FOG_DENSITY / 128.0);
 
+#if EC_FAST_DEPTH != 1
 #if DIV_POS_Z == 1
 	highp float w = 100000.0 / vtx_uv.z;
 #else
 	highp float w = 100000.0 * vtx_uv.z;
 #endif
 	gl_FragDepth = log2(1.0 + max(w, -0.999999)) / 34.0;
+#endif
 
 #if DITHERING == 1
 	float ditherTable[16] = float[](
@@ -326,7 +346,12 @@ void main()
 #else
 	depth = vpos.z;
 	vpos.w = 1.0;
-	vpos.z = 0.0;
+#if EC_FAST_DEPTH == 1
+    highp float iw = max(0.0, vpos.z);
+    vpos.z = iw <= 65536.0 ? iw * (1.0 / 131072.0) : 1.0 - 32768.0 / iw;
+#else
+    vpos.z = 0.0;
+#endif
 #endif
 	gl_Position = vpos;
 }
@@ -343,12 +368,14 @@ layout (push_constant) uniform pushBlock
 
 void main()
 {
+#if EC_FAST_DEPTH != 1
 #if DIV_POS_Z == 1
 	highp float w = 100000.0 / depth;
 #else
 	highp float w = 100000.0 * depth;
 #endif
 	gl_FragDepth = log2(1.0 + max(w, -0.999999)) / 34.0;
+#endif
 	FragColor = vec4(0.0, 0.0, 0.0, pushConstants.sp_ShaderColor);
 }
 )";
@@ -729,6 +756,7 @@ vk::UniqueShaderModule ShaderManager::compileShader(const VertexShaderParams& pa
 	{
 		src.addConstant("pp_Gouraud", (int)params.gouraud)
 				.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 				.addSource(GouraudSource)
 				.addSource(VertexShaderSource);
 	}
@@ -760,6 +788,7 @@ vk::UniqueShaderModule ShaderManager::compileShader(const FragmentShaderParams& 
 		.addConstant("pp_TriLinear", (int)params.trilinear)
 		.addConstant("pp_Palette", params.palette)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addConstant("DITHERING", (int)params.dithering)
 		.addSource(GouraudSource)
 		.addSource(FragmentShaderTop)
@@ -772,6 +801,7 @@ vk::UniqueShaderModule ShaderManager::compileShader(const ModVolShaderParams& pa
 {
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eVertex,
 			VulkanSource().addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 				.addSource(params.naomi2 ? N2ModVolVertexShaderSource : ModVolVertexShaderSource).generate());
 }
 
@@ -779,6 +809,7 @@ vk::UniqueShaderModule ShaderManager::compileModVolFragmentShader(bool divPosZ)
 {
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eFragment,
 			VulkanSource().addConstant("DIV_POS_Z", (int)divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(divPosZ))
 				.addSource(ModVolFragmentShaderSource).generate());
 }
 

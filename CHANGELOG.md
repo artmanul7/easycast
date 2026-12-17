@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.3.3
+
+This release improves Vulkan Per Pixel transparency, ARM64 execution, Windows CE address translation and compatible video texture uploads. These changes apply automatically. Shenmue should use **Per Pixel**. The first visit to a scene can still stutter, and Sega Rally 2 still runs below 60 FPS in the test race.
+
+### Performance on the original RG DS
+
+We tested the 0.3.3 candidate against 0.3.2 on BananaOS 0.8.0 with sound, the VMU dashboard, 1× resolution and no frame skipping. These are averages from specific save states. The public package removes the benchmark instrumentation.
+
+| Scene | FPS before → after | Change |
+|---|---:|---:|
+|DOA2 Per Triangle|59.90 → 59.95|+0.1%|
+|DOA2 Per Pixel|32.31 → 50.13|+55.2%|
+|Shenmue notebook|21.02 → 29.94|+42.5%|
+|Shenmue intro|28.72 → 29.71|+3.5%|
+|Crazy Taxi|59.95 → 59.99|+0.1%|
+|Sonic Adventure 2|59.90 → 59.90|0.0%|
+|Resident Evil 3 movie|53.91 → 59.93|+11.2%|
+|Sega Rally 2 Full MMU|29.27 → 48.03|+64.1%|
+
+[All 26 runs with CPU, GPU and memory](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/BENCHMARKS.md) · [What worked, what regressed and why](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/EXPERIMENTS.md)
+
+### Install or update
+
+- Open **BananaOS Store → EasyCast** or **Settings → About → Check for updates** in EasyCast. Quit and reopen after updating. For manual installation place [Install-EasyCast.sh](https://github.com/artmanul7/easycast/releases/download/v0.3.3/Install-EasyCast.sh) in `/data/store/tiles` and launch it from Apps with Wi-Fi connected.
+- Existing saves, VMUs, mappings and preferences stay in `/data/banana/easycast/userdata`. Back up this folder before upgrading. Keep an in-game VMU save too. A separate experimental profile stays separate.
+- On fresh installs **Settings → Video → Show FPS Counter** and **Settings → Controls → Swap D-Pad and analog stick** are off. Updates retain your choices. The dashboard still has its own FPS display. [Settings → Duo](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/DUO.md) controls the companion, brightness and screen assignment.
+- The BananaOS launcher now includes relevant log details on its error screen. Please check photos for personal information before sending a report.
+
+### Hardware checks
+
+Requires aarch64 and a compatible `7.2.7-banana` kernel. Physical testing used RG DS, including loading a previous state and saving and reloading slot 2 with the final package. RG DS Plus has two 1024×768 displays, bottom touch only and 1 GB of shared RAM. We checked installation and update behavior on PC models of both systems. Gameplay and peak memory on a physical Plus still need confirmation.
+
+Thank you to everyone in the **BananaOS community**, our testers, bug reporters and the developers of Flycast and its forks. Your saves, feedback and time on real hardware made these comparisons possible. Please share reproducible issues or ideas in [Issues](https://github.com/artmanul7/easycast/issues).
+
+
+
 ## 0.3.2
 
 - Add [Settings → Duo](docs/DUO.md) for a VMU dashboard, VMU-only mode, panel selection, brightness and themes on RG DS and RG DS Plus.

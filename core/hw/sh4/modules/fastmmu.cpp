@@ -34,9 +34,16 @@ extern u32 sq_remap[64];
 
 #include "wince.h"
 
+#if HOST_CPU == CPU_ARM64
+MmuPageMapping currentMmuPage{};
+static auto &lru_entry=currentMmuPage.entry;
+static auto &lru_mask=currentMmuPage.mask;
+static auto &lru_address=currentMmuPage.base;
+#else
 static TLB_Entry const *lru_entry;
 static u32 lru_mask;
 static u32 lru_address;
+#endif
 
 struct TLB_LinkedEntry {
 	TLB_Entry entry;
@@ -45,6 +52,18 @@ struct TLB_LinkedEntry {
 #define NBUCKETS 4096
 static TLB_LinkedEntry full_table[65536];
 static u32 full_table_size;
+#if HOST_CPU == CPU_ARM64
+u32 *mmuTableGenerationPtr() {return &full_table_size;}
+MmuPageMapping instructionPages[256];
+bool useSqPageCache=false;
+struct SqPageCache {
+    MmuPageMapping page;
+    u32 tag=~0u, generation=~0u;
+    void reset() {generation=~0u;}
+    bool match(u32 key,u32 gen) const {return key==tag && gen==generation;}
+};
+static SqPageCache lastSqPage;
+#endif
 static TLB_LinkedEntry *entry_buckets[NBUCKETS];
 
 static u16 bucket_index(u32 address, int size, u32 asid)
@@ -70,6 +89,10 @@ static void cache_entry(const TLB_Entry &entry)
 static void flush_cache()
 {
 	full_table_size = 0;
+#if HOST_CPU == CPU_ARM64
+    for (auto& p:instructionPages) p.generation=~0u;
+    lastSqPage.reset();
+#endif
 	memset(entry_buckets, 0, sizeof(entry_buckets));
 }
 
@@ -184,6 +207,9 @@ bool UTLB_Sync(u32 entry)
 	tlb_entry.Address.VPN &= mmu_mask[sz] >> 10;
 	tlb_entry.Data.PPN &= mmu_mask[sz] >> 10;
 
+#if HOST_CPU == CPU_ARM64
+	currentMmuPage.pageTag = ~0u;
+#endif
 	lru_entry = &tlb_entry;
 	lru_mask = mmu_mask[sz];
 	lru_address = tlb_entry.Address.VPN << 10;
@@ -244,6 +270,15 @@ MmuError mmu_full_lookup(u32 va, const TLB_Entry** tlb_entry_ret, u32& rv)
 		lru_entry = *tlb_entry_ret;
 		lru_mask = mask;
 		lru_address = ((*tlb_entry_ret)->Address.VPN << 10);
+#if HOST_CPU == CPU_ARM64
+        // Only immutable 4 KiB copies in full_table. Never cache a UTLB slot.
+        currentMmuPage.pageTag = ~0u;
+        if (mask==0xfffff000u && lru_address==(va & mask) &&
+            (lru_entry->Data.PPN&3)==0 && !(va & 0x80000000u)) {
+            currentMmuPage.pageDelta=(lru_entry->Data.PPN<<10)-lru_address;
+            currentMmuPage.pageTag=lru_address|CCN_PTEH.ASID;
+        }
+#endif
 
 		return MmuError::NONE;
 	}
@@ -257,6 +292,9 @@ MmuError mmu_full_lookup(u32 va, const TLB_Entry** tlb_entry_ret, u32& rv)
 		CCN_PTEA.reg_data = entry.Assistance.reg_data;
 		CCN_PTEH.reg_data = entry.Address.reg_data;
 
+#if HOST_CPU == CPU_ARM64
+		currentMmuPage.pageTag = ~0u;
+#endif
 		lru_entry = *tlb_entry_ret = &entry;
 
 		u32 sz = entry.Data.SZ1 * 2 + entry.Data.SZ0;
@@ -280,7 +318,32 @@ MmuError mmu_full_lookup(u32 va, const TLB_Entry** tlb_entry_ret, u32& rv)
 template<u32 translation_type>
 MmuError mmu_full_SQ(u32 va, u32& rv)
 {
-	MmuError lookup = mmu_full_lookup(va, nullptr, rv);
+#if HOST_CPU == CPU_ARM64
+	// Retain the original LRU precedence even for overlapping UTLB entries.
+    // Key by a 4 KiB subpage and current ASID, including for large pages.
+    if (useSqPageCache && (va>>26)==0x38 && !(lru_entry && lru_address==(va & lru_mask))) {
+        const u32 tag=(va & ~4095u) | CCN_PTEH.ASID;
+        if (lastSqPage.match(tag,full_table_size)) {
+            currentMmuPage=lastSqPage.page;
+            rv=((lru_entry->Data.PPN<<10) | (va & ~lru_mask)) & ~31u;
+            return MmuError::NONE;
+        }
+        const u32 generation=full_table_size;
+        MmuError err=mmu_full_lookup(va,nullptr,rv);
+        if(err!=MmuError::NONE) return err;
+        const auto addr=reinterpret_cast<uintptr_t>(lru_entry);
+        if (generation==full_table_size && lru_mask<=0xfffff000u &&
+            addr>=reinterpret_cast<uintptr_t>(full_table) &&
+            addr<reinterpret_cast<uintptr_t>(full_table+generation)) {
+            lastSqPage.page=currentMmuPage;
+            lastSqPage.tag=tag;
+            lastSqPage.generation=generation;
+        }
+        rv &= ~31u;
+        return MmuError::NONE;
+    }
+#endif
+    MmuError lookup = mmu_full_lookup(va, nullptr, rv);
 
 	if (lookup != MmuError::NONE)
 		return lookup;
@@ -330,6 +393,9 @@ template MmuError mmu_data_translation<MMU_TT_DWRITE>(u32 va, u32& rv);
 
 void mmu_flush_table()
 {
+#if HOST_CPU == CPU_ARM64
+	currentMmuPage.pageTag = ~0u;
+#endif
 	lru_entry = nullptr;
 	flush_cache();
 	mmuAddressLUTFlush(true);

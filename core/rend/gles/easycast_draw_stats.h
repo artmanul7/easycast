@@ -8,6 +8,7 @@ struct EasycastDrawStats {
     uint64_t textures = 0, textureUpdates = 0, textureUpdateUs = 0;
     uint64_t sequence = 0;
     void report() {
+#ifdef EASYCAST_BENCH_TOOLS
         const auto now = EasycastTiming::Clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
         if (ms < 5000) return;
@@ -17,6 +18,8 @@ struct EasycastDrawStats {
             (unsigned long long)textures, (unsigned long long)textureUpdates, (unsigned long long)textureUpdateUs);
         frames = draws = sampled = stateUs = drawUs = textures = textureUpdates = textureUpdateUs = 0;
         start = now;
+#endif
+
     }
 };
 extern thread_local EasycastDrawStats easycastDrawStats;

@@ -7,8 +7,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#ifdef _WIN32
+#include <chrono>
+#include <io.h>
+#else
 #include <ctime>
 #include <unistd.h>
+#endif
 
 namespace easycast_tl {
 
@@ -21,6 +26,7 @@ enum Ev : uint32_t {
 	R_DRAW_BEGIN, R_DRAW_END, R_PRESENT_BEGIN, R_PRESENT_END, R_RENDER_END, R_RTT,
 };
 
+#ifdef EASYCAST_BENCH_TOOLS
 static const char *name(uint32_t e)
 {
 	switch (e) {
@@ -56,9 +62,14 @@ inline const char *outPath()
 
 inline uint64_t now()
 {
+#ifdef _WIN32
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
 	timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
 }
 
 // ring 0 = emulator thread, ring 1 = render thread; each ring has a single writer thread
@@ -87,7 +98,11 @@ inline void maybeDump()
 		return;
 	char trig[512];
 	std::snprintf(trig, sizeof trig, "%s.dump", out);
+#ifdef _WIN32
+	if (_access(trig, 0) != 0)
+#else
 	if (access(trig, F_OK) != 0)
+#endif
 		return;
 	done = true;
 	char tmp[512];
@@ -111,3 +126,8 @@ inline void maybeDump()
 }
 
 } // namespace easycast_tl
+#else
+inline void mark(int, uint32_t) {}
+inline void maybeDump() {}
+} // namespace easycast_tl
+#endif

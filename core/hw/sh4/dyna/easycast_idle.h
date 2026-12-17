@@ -270,17 +270,21 @@ inline KindStats *kindStats() { static KindStats k[4]; return k; }
 // replaces UpdateSystem_INTC() in the arm64 dynarec time-slice stub; Sh4cntx.pc = block about to run
 inline int UpdateSystem()
 {
+#ifdef EASYCAST_BENCH_TOOLS
 	easycast_diag::emuSlice();
+#endif
 	int r = UpdateSystem_INTC();
 	if (r != 0 || !enabled() || mmu_enabled())
 		return r;
 	Stats &s = stats();
 	KindStats *k = kindStats();
 	if (++s.calls + s.slices >= 446000ull * 5) {		// ~5 s of guest time (normal + skipped slices)
+#ifdef EASYCAST_BENCH_TOOLS
 		std::fprintf(stderr, "EASYCAST_IDLE ff_calls=%llu slices=%llu iters=%llu head=%08X k1=%llu/%llu k2=%llu/%llu k3=%llu/%llu\n",
 				(unsigned long long)s.ffCalls, (unsigned long long)s.slices, (unsigned long long)s.iters, s.lastHead,
 				(unsigned long long)k[1].calls, (unsigned long long)k[1].slices, (unsigned long long)k[2].calls,
 				(unsigned long long)k[2].slices, (unsigned long long)k[3].calls, (unsigned long long)k[3].slices);
+#endif
 		s = Stats();
 		for (int i = 0; i < 4; i++) k[i] = KindStats();
 		negClear();

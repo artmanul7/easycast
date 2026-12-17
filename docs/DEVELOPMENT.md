@@ -1,4 +1,6 @@
-# How EasyCast was made
+# Early EasyCast development on RG DS Plus
+
+For 0.3.3, see the [new experiments](EXPERIMENTS.md) and [RG DS measurements](BENCHMARKS.md). The comparisons below describe earlier builds.
 
 This page tells what was changed in Flycast for the Anbernic RG DS Plus, why, what each step gave, and what was tried
 and dropped. Every step was measured on the handheld itself with the same savestates (Dead or Alive 2 heavy fight,

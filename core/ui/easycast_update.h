@@ -23,11 +23,16 @@ struct State {
 
 inline State &state() { static State s; return s; }
 
+#if defined(__linux__) && !defined(__ANDROID__)
 inline const char *tool() { return std::getenv("EASYCAST_UPDATER"); }
+#else
+inline const char *tool() { return nullptr; }
+#endif
 inline const char *current() { const char *v = std::getenv("EASYCAST_VERSION"); return v ? v : "?"; }
 
 inline void run(const char *arg)
 {
+#if defined(__linux__) && !defined(__ANDROID__)
 	State &s = state();
 	if (tool() == nullptr || s.busy.exchange(true))
 		return;
@@ -65,6 +70,9 @@ inline void run(const char *arg)
 		}
 		s.busy = false;
 	}).detach();
+#else
+	(void)arg;
+#endif
 }
 
 // one line at start-up when the launcher's daily check found a newer version

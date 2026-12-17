@@ -23,6 +23,7 @@
 
 void CommandPool::Init(size_t chainSize)
 {
+	slotReady = false;
 	this->chainSize = chainSize;
 	device = VulkanContext::Instance()->GetDevice();
 	if (commandPools.size() > chainSize)
@@ -60,23 +61,28 @@ void CommandPool::Term()
 	commandPools.clear();
 }
 
-void CommandPool::BeginFrame()
+void CommandPool::BeginFrame(vk::CommandPoolResetFlags flags)
 {
 	if (frameStarted)
 		return;
 	frameStarted = true;
 	index = (index + 1) % chainSize;
+#ifdef EASYCAST_MALI_DEVFREQ
 	const auto easycastT0 = std::chrono::steady_clock::now();
+#endif
 	vk::Result res = device.waitForFences(fences[index].get(), true, UINT64_MAX);
+#ifdef EASYCAST_MALI_DEVFREQ
 	easycast_gpufreq::dev().fenceNs.fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - easycastT0).count(), std::memory_order_relaxed);
+#endif
 	if (res != vk::Result::eSuccess)
 		WARN_LOG(RENDERER, "CommandPool::BeginFrame: waitForFences failed %d", (int)res);
 	std::vector<vk::UniqueCommandBuffer>& inFlightBuf = inFlightBuffers[index];
 	std::vector<vk::UniqueCommandBuffer>& freeBuf = freeBuffers[index];
 	std::move(inFlightBuf.begin(), inFlightBuf.end(), std::back_inserter(freeBuf));
 	inFlightBuf.clear();
-	device.resetCommandPool(*commandPools[index], vk::CommandPoolResetFlagBits::eReleaseResources);
+	slotReady = chainSize == 2 && res == vk::Result::eSuccess;
+	device.resetCommandPool(*commandPools[index], flags);
 	inFlightObjects[index].clear();
 	lastBuffers.clear();
 }

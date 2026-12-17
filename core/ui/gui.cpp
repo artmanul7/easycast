@@ -16,6 +16,16 @@
     You should have received a copy of the GNU General Public License
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include <cstdlib>
+static inline bool easycastStateProfile()
+{
+#ifdef EASYCAST_BENCH_TOOLS
+    return std::getenv("EASYCAST_STATE_PROFILE") != nullptr;
+#else
+    return false;
+#endif
+}
+
 #include "ui/duo.h"
 #include "state_io.h"
 #include "gui.h"
@@ -1473,6 +1483,7 @@ static std::string getFPSNotification()
 
 void gui_draw_osd()
 {
+#ifdef EASYCAST_BENCH_TOOLS
 	// EasyCast diagnostic: this is Flycast's presentation counter, not emulated
 	// speed.  A long interval means gameplay or rendering may have stalled.
 	static u64 easycastTime = 0;
@@ -1497,6 +1508,7 @@ void gui_draw_osd()
 	}
 	else
 		easycastTime = 0;
+#endif
 	gui_newFrame();
 	ImGui::NewFrame();
 
@@ -1644,10 +1656,10 @@ static bool loadStateImpl(bool inRam, void (*beforeRestore)() = nullptr)
 	{
 		try {
 			emu.stop();
-			if (std::getenv("EASYCAST_STATE_PROFILE")) std::fprintf(stderr,"STATE_STOP ms=%u\n",unsigned(getTimeMs()-t0));
+			if (easycastStateProfile()) std::fprintf(stderr,"STATE_STOP ms=%u\n",unsigned(getTimeMs()-t0));
 			const bool loaded = dc_loadChecked(inRam ? -2 : config::SavestateSlot.get(),beforeRestore);
 			emu.start();
-			if (std::getenv("EASYCAST_STATE_PROFILE"))
+			if (easycastStateProfile())
 				std::fprintf(stderr, "STATE_GUI ms=%u\n", unsigned(getTimeMs()-t0));
 			return loaded;
 		} catch (const FlycastException& e) {

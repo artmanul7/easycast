@@ -62,7 +62,9 @@ void WriteSample(s16 r, s16 l)
 	if (++writePtr == SAMPLE_COUNT)
 	{
 		if (currentBackend != nullptr) {
+#ifdef EASYCAST_BENCH_TOOLS
 			easycast_diag::AudioScope easycastAudio;
+#endif
 			currentBackend->push(Buffer, SAMPLE_COUNT, config::LimitFPS);
 		}
 		writePtr = 0;

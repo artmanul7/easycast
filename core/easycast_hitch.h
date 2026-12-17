@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#ifdef EASYCAST_BENCH_TOOLS
 namespace easycast_hitch {
 
 inline const char *file()
@@ -176,3 +177,6 @@ inline void onPresent()
 }
 
 } // namespace easycast_hitch
+#else
+namespace easycast_hitch { inline void onPresent() {} }
+#endif

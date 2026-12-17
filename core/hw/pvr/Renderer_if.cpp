@@ -96,7 +96,9 @@ public:
 							{
 								if (it->type == Present)
 								{
+#ifdef EASYCAST_BENCH_TOOLS
 									easycast_diag::c().presentDrops++;	// a finished frame is never shown
+#endif
 									queue.erase(it);
 									break;
 								}

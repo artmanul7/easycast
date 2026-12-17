@@ -1,41 +1,22 @@
 ---
-name: Bug report
-about: Create a report to help us improve
+name: EasyCast bug report
+about: Report a crash, incorrect picture, input issue or performance change
 title: ''
 labels: bug
-assignees: ''
-
 ---
 
-**Please Note: This form is the minimum required information for submitting bugs.**  
-**Removing this form may lead to your issue being closed until it is completed.**
+## What happened?
 
-Platform / OS / Hardware: 
+Describe what you expected and what you saw. If an earlier release worked, include its version.
 
-Flycast version: 
+## Reproduction
 
-Hardware: 
+- Handheld model, RAM, OS version and kernel
+- EasyCast version and installation method
+- Game, region, exact scene and steps to reach it
+- Per Triangle or Per Pixel, resolution, screen assignment and Duo mode
+- For performance issues, include sound, FPS, first run versus repeat and time since launch
 
-**_Description of the Issue_**
+## Optional diagnostics
 
-Add a short, concise description of the issue here
-
-**_Debugging Steps Tested_**
-
-  * Fill in any steps already tried here
-  * Begin each new line with an asterisk
-  * If no steps are required, please skip
-
-**_Logs Gathered_**
-
-```
-
-Please paste the contents of the log / logs here
-You may leave this field blank if you have none.
-
-```
-
-
-**_Screenshots_**
-
-(Replace this line with any issue screenshots)
+A cropped photo of the EasyCast error screen or a short relevant log excerpt can help. Remove personal data, usernames, paths, network addresses and tokens. Never upload games, BIOS files, keys or personal save data.

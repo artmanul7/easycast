@@ -34,7 +34,7 @@ void platform(){
   RegisterClassW(&c);
   RECT r={0,0,640,480};DWORD flags=WS_CAPTION|WS_SYSMENU;
   AdjustWindowRectEx(&r,flags,FALSE,WS_EX_NOACTIVATE);
-  h=CreateWindowExW(WS_EX_NOACTIVATE,c.lpszClassName,L"EasyCast Duo 0.3.2",flags,10,40,r.right-r.left,r.bottom-r.top,nullptr,nullptr,c.hInstance,nullptr);
+  h=CreateWindowExW(WS_EX_NOACTIVATE,c.lpszClassName,L"EasyCast Duo 0.3.3",flags,10,40,r.right-r.left,r.bottom-r.top,nullptr,nullptr,c.hInstance,nullptr);
   if(!h){on=false;return;}
   serial=0;ShowWindow(h,SW_SHOWNOACTIVATE);
  }

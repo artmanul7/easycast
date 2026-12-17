@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdint>
 
+#ifdef EASYCAST_BENCH_TOOLS
 // Each call site owns its accumulator on its own thread; no locks in the hot path.
 class EasycastTiming {
 public:
@@ -29,3 +30,14 @@ private:
     Clock::time_point intervalStart;
     uint64_t count = 0, totalUs = 0, maxUs = 0;
 };
+#else
+class EasycastTiming {
+public:
+    struct Clock {
+        using time_point = std::chrono::steady_clock::time_point;
+        static constexpr time_point now() { return {}; }
+    };
+    constexpr explicit EasycastTiming(const char *) {}
+    void record(Clock::time_point) const {}
+};
+#endif

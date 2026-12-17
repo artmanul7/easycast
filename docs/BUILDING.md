@@ -1,7 +1,6 @@
 # Building EasyCast
 
-EasyCast is cross-compiled on a Linux PC (WSL works) for aarch64 glibc. The release binary is built in two passes
-with profile guided optimization (PGO).
+EasyCast is cross-compiled on a Linux PC (WSL works) for aarch64 glibc. The BananaOS release uses GCC profile feedback. Version 0.3.3 reused earlier BananaOS training data. GCC reported mismatched source locations on some changed functions. Regenerate the profiles for a fresh build. Android training profiles are separate.
 
 ## What you need
 
@@ -53,5 +52,12 @@ For another OS, build the module against that OS's kernel (same version and conf
 ## Package
 
 A release archive holds `runtime/<version>/` (flycast, `lib/`, `mali_kbase.ko`, `defaults/`, `licenses/`, `run.py`,
-`compat.py`, `easycast_update.py`, `ui.py`, `logcapture.py`, `VERSION`), `tiles/EasyCast.sh` and `media/easycast.png`,
+`compat.py`, `easycast_update.py`, `ui.py`, `logcapture.py`, `diagnostics.py`, `VERSION`), `tiles/EasyCast.sh` and `media/easycast.png`,
 plus a `.sha256` file. The installer and the updater take the newest GitHub release that has such an archive.
+
+
+## Release checks for 0.3.3
+
+Use the [source archive](https://github.com/artmanul7/easycast/releases/download/v0.3.3/easycast-0.3.3-gpl-sources.tar.gz) for the corresponding dependencies, SDL patches and kernel inputs. Set compiler file prefix maps to avoid recording local build paths. Keep `EASYCAST_BENCH_TOOLS` undefined for production. Profile instrumentation and saved states are separate from release assets.
+
+Test a new installation and an upgrade with nondefault controls. Compare hashes of the existing VMUs, states, configuration and controller maps. Verify return to Panfrost after exit. Check both panels with the correct resolution on each board. A matching module version string is necessary but does not check every exported symbol.

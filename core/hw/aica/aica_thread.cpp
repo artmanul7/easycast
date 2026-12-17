@@ -35,8 +35,10 @@ static s16 g_cdda[CDDA_SAMPLES];
 static std::atomic<bool> g_cddaFull { false };
 
 // statistics, printed every ~5 s from the SH4 tick
+#ifdef EASYCAST_BENCH_TOOLS
 static std::atomic<u64> st_thread { 0 }, st_helped { 0 }, st_syncs { 0 }, st_lagMax { 0 }, st_wakes { 0 };
 static u32 st_ticks = 0;
+#endif
 
 bool active() { return g_active.load(std::memory_order_relaxed); }
 bool onAicaThread() { return t_onAica; }
@@ -93,8 +95,10 @@ static void threadFunc()
 				std::lock_guard<std::mutex> lk(g_mutex);
 				n = computeUpTo(g_target.load(std::memory_order_acquire), BATCH);
 			}
+#ifdef EASYCAST_BENCH_TOOLS
 			st_thread.fetch_add(n, std::memory_order_relaxed);
 			st_wakes.fetch_add(1, std::memory_order_relaxed);
+#endif
 			sleepUs = SLEEP_MIN_US;
 			continue;
 		}
@@ -116,8 +120,10 @@ Sync::Sync()
 	locked = true;
 	t_depth++;
 	u64 n = computeUpTo(g_target.load(std::memory_order_acquire), ~0u);
+#ifdef EASYCAST_BENCH_TOOLS
 	st_helped.fetch_add(n, std::memory_order_relaxed);
 	st_syncs.fetch_add(1, std::memory_order_relaxed);
+#endif
 }
 
 Sync::~Sync()
@@ -132,8 +138,10 @@ void sh4Tick()
 	const u64 target = g_target.load(std::memory_order_relaxed) + 1;
 	g_target.store(target, std::memory_order_release);
 	const u64 lag = target - g_done.load(std::memory_order_acquire);
+#ifdef EASYCAST_BENCH_TOOLS
 	if (lag > st_lagMax.load(std::memory_order_relaxed))
 		st_lagMax.store(lag, std::memory_order_relaxed);
+#endif
 	if (lag > MAX_LAG)
 	{
 		Sync s;		// the SH4 computes the backlog itself
@@ -143,6 +151,7 @@ void sh4Tick()
 		libCore_CDDA_Sector(g_cdda);
 		g_cddaFull.store(true, std::memory_order_release);
 	}
+#ifdef EASYCAST_BENCH_TOOLS
 	if (++st_ticks >= 44100 * 5)
 	{
 		st_ticks = 0;
@@ -151,6 +160,7 @@ void sh4Tick()
 				(unsigned long long)st_syncs.exchange(0), (unsigned long long)st_lagMax.exchange(0),
 				(unsigned long long)st_wakes.exchange(0));
 	}
+#endif
 }
 
 void cddaSector(s16 *sector)

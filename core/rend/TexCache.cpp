@@ -592,6 +592,17 @@ bool BaseTextureCacheData::Update()
 		}
 		else
 		{
+			if (tcw.PixelFmt == PixelYUV && tcw.ScanOrder && !tcw.VQ_Comp && !IsMipmapped()
+					&& texconv32 == tex->PL32 && !textureUpscaling && !config::DumpTextures
+					&& !custom_texture.enabled() && stride > 0 && stride <= width
+					&& (stride % 16) == 0 && heightLimit == height
+					&& u64(mmStartAddress) + 2ull * stride * heightLimit <= VRAM_SIZE
+					&& config::RendererType.get() == RenderType::Vulkan
+					&& updatePlanarYuv(&vram[mmStartAddress], stride, heightLimit))
+			{
+				size = originalSize;
+				return true;
+			}
 			pb32.init(width, height);
 			texconv32(&pb32, (u8*)&vram[mmStartAddress], stride, heightLimit);
 

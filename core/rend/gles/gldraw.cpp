@@ -313,7 +313,11 @@ void DrawList(const std::vector<PolyParam>& gply, int first, int count)
 			continue;
 		auto& stats = easycastDrawStats;
 		++stats.draws;
-		const bool sample = (++stats.sequence % 32) == 0;
+		#ifdef EASYCAST_BENCH_TOOLS
+        const bool sample = (++stats.sequence % 32) == 0;
+#else
+        constexpr bool sample = false;
+#endif
 		auto before = sample ? EasycastTiming::Clock::now() : EasycastTiming::Clock::time_point{};
 		SetGPState<Type,SortingEnabled>(params);
 		auto afterState = sample ? EasycastTiming::Clock::now() : before;
@@ -342,7 +346,11 @@ static void drawSorted(int first, int count, bool multipass)
 		const PolyParam* params = &gl.rendContext->global_param_tr[gl.rendContext->sortedTriangles[p].polyIndex];
 		auto& stats = easycastDrawStats;
 		++stats.draws;
-		const bool sample = (++stats.sequence % 32) == 0;
+		#ifdef EASYCAST_BENCH_TOOLS
+        const bool sample = (++stats.sequence % 32) == 0;
+#else
+        constexpr bool sample = false;
+#endif
 		auto before = sample ? EasycastTiming::Clock::now() : EasycastTiming::Clock::time_point{};
 		SetGPState<ListType_Translucent,true>(params);
 		auto afterState = sample ? EasycastTiming::Clock::now() : before;

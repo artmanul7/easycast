@@ -1,20 +1,14 @@
 ---
-name: Feature request
-about: Suggest an idea for this project
+name: EasyCast idea
+about: Suggest a feature, a port or a performance experiment
 title: ''
 labels: enhancement
-assignees: ''
-
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+## What would improve?
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+Describe the game, hardware, current behavior and the result you want.
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+## How could we test it?
 
-**Additional context**
-Add any other context or screenshots about the feature request here.
+For performance changes, include the scene, video mode, repetitions and any effects on graphics, input, sound or memory. Links to public code or relevant pull requests are welcome. Keep private files and personal information out of public issues.

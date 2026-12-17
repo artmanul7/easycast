@@ -205,7 +205,9 @@ static u32 createTrackInfoFirstLast(const Track& track, u32 tracknum)
 
 u32 libGDR_ReadSector(u8 *buff, u32 startSector, u32 sectorCount, u32 sectorSize, bool stopOnMiss)
 {
+#ifdef EASYCAST_BENCH_TOOLS
 	easycast_diag::DiscScope easycastDisc;
+#endif
 	if (disc != nullptr)
 		return easycast_disc::read(disc, buff, startSector, sectorCount, sectorSize, stopOnMiss);
 	if (stopOnMiss)

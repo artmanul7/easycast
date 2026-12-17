@@ -1,12 +1,12 @@
 """Compatibility check (EasyCast 0.2.8): the one hard rule is that the bundled Mali GPU module (mali_kbase.ko) was
 built for exactly the running kernel (its vermagic = uname -r) on an aarch64 system. The OS name and the device model
-are only reported (tested: BananaOS 0.5.2.2 / 0.5.3.4 on the Anbernic RG DS Plus, kernel 7.2.7-banana)."""
+are informational. See the release notes for the scope of each hardware test."""
 from pathlib import Path
 import platform
 import re
 import shlex
 
-TESTED = {('bananaos', '0.5.2.2', 'Anbernic RG DS Plus'), ('bananaos', '0.5.3.4', 'Anbernic RG DS Plus')}
+TESTED = {('bananaos', '0.8.0', 'Anbernic RG DS')}
 
 
 def parse_release(text):

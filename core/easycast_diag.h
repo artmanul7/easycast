@@ -13,6 +13,7 @@
 
 namespace easycast_diag {
 
+#ifdef EASYCAST_BENCH_TOOLS
 inline uint64_t nowNs()
 {
 	return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -108,3 +109,11 @@ inline void emuSlice()
 }
 
 } // namespace easycast_diag
+#else
+template<typename Device, typename... Args>
+inline auto timedPipeline(Device &&device, Args &&...args)
+{
+    return device.createGraphicsPipelineUnique(std::forward<Args>(args)...);
+}
+} // namespace easycast_diag
+#endif

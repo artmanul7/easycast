@@ -15,9 +15,9 @@
 #include "hw/sh4/sh4_opcode_list.h"
 #include "hw/sh4/sh4_sched.h"
 #include "hw/sh4/modules/mmu.h"
+#include "oslib/directory.h"
 #include "oslib/virtmem.h"
 #include "hw/mem/addrspace.h"
-#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 
@@ -267,6 +267,7 @@ void bm_DiscardBlock(RuntimeBlockInfo* block)
 }
 
 
+#ifdef EASYCAST_BENCH_TOOLS
 // EasyCast (Claude): JIT block map for the CPU sampler. EASYCAST_BLOCKDUMP=<file>: when <file>.trigger exists,
 // the next 1-second tick takes a quick snapshot (block table + 16 MB main RAM copy, a few ms on the SH4 thread) and a
 // background thread writes every compiled SH4 block (host code range -> guest address + SH4 disassembly) to <file>
@@ -285,9 +286,9 @@ static void easycast_blockdump()
 	if (path == nullptr || *path == '\0')
 		return;
 	std::string trig = std::string(path) + ".trigger";
-	if (access(trig.c_str(), F_OK) != 0 || easycast_dumpBusy.load())
+	if (flycast::access(trig.c_str(), 0) != 0 || easycast_dumpBusy.load())
 		return;
-	unlink(trig.c_str());
+	flycast::unlink(trig.c_str());
 	easycast_dumpBusy = true;
 	std::vector<EasycastBlockRec> recs;
 	recs.reserve(blkmap.size());
@@ -334,11 +335,14 @@ static void easycast_blockdump()
 		easycast_dumpBusy = false;
 	}).detach();
 }
+#endif
 
 void bm_Periodical_1s()
 {
 	bm_CleanupDeletedBlocks();
+#ifdef EASYCAST_BENCH_TOOLS
 	easycast_blockdump();
+#endif
 }
 
 void bm_vmem_pagefill(void** ptr, u32 size_bytes)

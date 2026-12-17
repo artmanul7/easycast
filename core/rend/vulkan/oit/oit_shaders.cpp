@@ -23,6 +23,13 @@
 #include "rend/gl4/glsl.h"
 #include "cfg/option.h"
 #include "easycast_oit.h"
+extern bool ecDepth44(bool divPosZ);
+
+
+namespace {
+enum Trial42 : unsigned { Counter42=1, Cold42=2, Float42=4, Depth42=16, Mmu42=32 };
+constexpr unsigned mask42() { return 55u; }
+}
 
 extern const char *FragmentShaderCommon;
 
@@ -77,13 +84,25 @@ void main()
 	vtx_uv.xy *= vpos.z;
 	vtx_uv1 *= vpos.z;
 	vpos.w = 1.0;
-	vpos.z = 0.0;
+#if EC_FAST_DEPTH == 1
+    highp float iw = max(0.0, vpos.z);
+    vpos.z = iw <= 65536.0 ? iw * (1.0 / 131072.0) : 1.0 - 32768.0 / iw;
+#else
+    vpos.z = 0.0;
+#endif
 #endif
 	gl_Position = vpos;
 }
 )";
 
 static const char OITShaderHeader[] = R"(
+#if EC_FAST_DEPTH == 1
+#define EC_DEPTH_VALUE gl_FragCoord.z
+#define EC_SET_DEPTH(z)
+#else
+#define EC_DEPTH_VALUE gl_FragDepth
+#define EC_SET_DEPTH(z) setFragDepth(z)
+#endif
 #ifndef EASYCAST_OIT_AGG
 #define EASYCAST_OIT_AGG 0
 #endif
@@ -253,12 +272,12 @@ layout (set = 0, binding = 2) uniform sampler2D fog_table;
 static const char OITFragmentShaderMain[] = R"(
 void main()
 {
-	setFragDepth(vtx_uv.z);
+	EC_SET_DEPTH(vtx_uv.z);
 
 	#if PASS == PASS_OIT
 		// Manual depth testing
 		float frontDepth = subpassLoad(DepthTex).r;
-		if (gl_FragDepth < frontDepth)
+		if (EC_DEPTH_VALUE < frontDepth)
 			discard;
 	#endif
 
@@ -411,11 +430,19 @@ void main()
 		// EasyCast measuring: fragment not stored
 	#elif PASS == PASS_OIT
 		ivec2 coords = ivec2(gl_FragCoord.xy);
-		uint idx =  getNextPixelIndex();
+		#if EASYCAST_SLOT == 1 && pp_Texture == 0 && pp_TwoVolumes == 0
+        uint idx;
+        if (pushConstants.blend_mode0.z!=0)
+            idx=uint(coords.x)+uint(coords.y)*640u;
+        else
+            idx=getNextPixelIndex();
+#else
+        uint idx =  getNextPixelIndex();
+#endif
 		
 		Pixel pixel;
 		pixel.color = packColors(clamp(color, vec4(0.0), vec4(1.0)));
-		pixel.depth = gl_FragDepth;
+		pixel.depth = EC_DEPTH_VALUE;
 		pixel.seq_num = vtx_index;
 		pixel.next = atomicExchange(abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth], idx);
 		PixelBuffer.pixels[idx] = pixel;
@@ -429,7 +456,7 @@ layout (location = 0) in highp float depth;
 
 void main()
 {
-	setFragDepth(depth);
+	EC_SET_DEPTH(depth);
 }
 )";
 
@@ -445,8 +472,15 @@ uint sort_key[MAX_PIXELS_PER_FRAGMENT];
 #endif
 
 
+#if EASYCAST_DIRECT == 1
+int fillAndSortFragmentArray(ivec2 coords, out bool plain)
+#else
 int fillAndSortFragmentArray(ivec2 coords)
+#endif
 {
+#if EASYCAST_DIRECT == 1
+    plain = false;
+#endif
 #if EASYCAST_OIT_LOCAL == 1
 	// EasyCast: every fragment is read once; the insertion sort compares local copies (same order as below)
 	uint idx = abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
@@ -471,7 +505,79 @@ int fillAndSortFragmentArray(ivec2 coords)
 	}
 	return count;
 #else
-	// Load fragments into a local memory array for sorting
+	#if EASYCAST_VISIBLE == 1
+    // Single accumulation buffer and SRC_ALPHA/INV_SRC_ALPHA for every draw.
+    // Preserve the original limit on visited nodes, even if a node is discarded.
+    uint node=abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
+    if (node==EOL) return 0;
+    if ((TrPolyParam.tr_poly_params[0].tsp_isp_pcw & 2) != 0)
+    {
+#if EASYCAST_DIRECT == 1
+        plain = true;
+#endif
+        int kept=0;
+        bool covered=false;
+        float cutDepth=0.0;
+        uint cutIndex=0u;
+#if EASYCAST_TAIL42 == 1
+        float lastDepth=0.0;
+        uint lastIndex=0u;
+#endif
+        for (int seen=0; node!=EOL && seen<MAX_PIXELS_PER_FRAGMENT; ++seen)
+        {
+            uint here=node;
+            Pixel p=PixelBuffer.pixels[here];
+            node=p.next;
+            uint alpha=p.color & 255u;
+            if (alpha==0u) continue;
+            uint index=getPolyIndex(p);
+            if (covered && (p.depth<cutDepth || (p.depth==cutDepth && index<cutIndex))) continue;
+            int lo=0;
+            int hi=kept;
+#if EASYCAST_TAIL42 == 1
+            if (kept==0 || p.depth>lastDepth || (p.depth==lastDepth && index>=lastIndex)) {
+                lastDepth=p.depth;
+                lastIndex=index;
+                if (alpha==255u) {
+                    covered=true;
+                    cutDepth=p.depth;
+                    cutIndex=index;
+                    kept=0;
+                }
+                pixel_list[kept++]=here;
+                continue;
+            }
+#endif
+            while (lo<hi)
+            {
+                int m=(lo+hi)/2;
+                Pixel q=PixelBuffer.pixels[pixel_list[m]];
+                if (q.depth>p.depth || (q.depth==p.depth && getPolyIndex(q)>index))
+                    hi=m;
+                else
+                    lo=m+1;
+            }
+            if (alpha==255u) {
+                covered=true;
+                cutDepth=p.depth;
+                cutIndex=index;
+            }
+            if (alpha==255u && lo>0) {
+                // Remove only the prefix preceding this new opaque layer.
+                if (lo>1)
+                    for (int j=lo;j<kept;++j) pixel_list[j-lo+1]=pixel_list[j];
+                kept-=lo;
+                lo=0;
+            } else {
+                for (int j=kept;j>lo;--j)pixel_list[j]=pixel_list[j-1];
+            }
+            pixel_list[lo]=here;
+            ++kept;
+        }
+        return kept;
+    }
+#endif
+    // Load fragments into a local memory array for sorting
 	uint idx = abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
 	if (idx == EOL)
 		return 0;
@@ -482,6 +588,25 @@ int fillAndSortFragmentArray(ivec2 coords)
 	{
 		float depth = PixelBuffer.pixels[idx].depth;
 		uint index = getPolyIndex(PixelBuffer.pixels[idx]);
+#if EASYCAST_BINARY_INSERT == 1
+        // Stable upper bound. Same depth, full index, tie order, and layer limit.
+        int lo=0;
+        int hi=count;
+        while (lo<hi)
+        {
+            int m=(lo+hi)/2;
+            uint prevIdx=pixel_list[m];
+            float otherDepth=PixelBuffer.pixels[prevIdx].depth;
+            uint otherKey=getPolyIndex(PixelBuffer.pixels[prevIdx]);
+            if (otherDepth>depth || (otherDepth==depth && otherKey>index))
+                hi=m;
+            else
+                lo=m+1;
+        }
+        for (int k=count; k>lo; --k)
+            pixel_list[k]=pixel_list[k-1];
+        pixel_list[lo]=idx;
+#else
 		int j = count - 1;
 		float jdepth = PixelBuffer.pixels[pixel_list[j]].depth;
 		uint jindex = getPolyIndex(PixelBuffer.pixels[pixel_list[j]]);
@@ -498,6 +623,7 @@ int fillAndSortFragmentArray(ivec2 coords)
 			}
 		}
 		pixel_list[j + 1] = idx;
+#endif
 		idx = PixelBuffer.pixels[idx].next;
 	}
 	return count;
@@ -547,12 +673,32 @@ vec4 resolveAlphaBlend(ivec2 coords) {
 		prevPos = bestPos;
 		const Pixel pixel = best;
 #else
-	int num_frag = fillAndSortFragmentArray(coords);
+	#if EASYCAST_DIRECT == 1
+    bool plain;
+    int num_frag = fillAndSortFragmentArray(coords, plain);
+#else
+    int num_frag = fillAndSortFragmentArray(coords);
+#endif
 	
 	vec4 finalColor = subpassLoad(tex);
 	vec4 secondaryBuffer = vec4(0.0); // Secondary accumulation buffer
 	
-	for (int i = 0; i < num_frag; i++)
+	#if EASYCAST_DIRECT == 1
+    // Same 0x94 guard as the visible-list pass. Shadows affect RGB only.
+    if (plain)
+    {
+        for (int j = 0; j < num_frag; ++j)
+        {
+            const Pixel p = PixelBuffer.pixels[pixel_list[j]];
+            vec4 source = unpackColors(p.color);
+            if (isShadowed(p))
+                source.rgb *= uniformBuffer.shade_scale_factor;
+            finalColor = clamp(finalColor * vec4(1.0 - source.a) + source * vec4(source.a), 0.0, 1.0);
+        }
+    }
+    else
+#endif
+    for (int i = 0; i < num_frag; i++)
 	{
 		const Pixel pixel = PixelBuffer.pixels[pixel_list[i]];
 #endif
@@ -696,7 +842,7 @@ layout (location = 0) in highp float depth;
 void main()
 {
 #if MV_MODE == MV_XOR || MV_MODE == MV_OR
-	setFragDepth(depth);
+	EC_SET_DEPTH(depth);
 #endif
 	ivec2 coords = ivec2(gl_FragCoord.xy);
 	
@@ -709,10 +855,10 @@ void main()
 		if (getShadowEnable(pp))
 		{
 #if MV_MODE == MV_XOR
-			if (gl_FragDepth >= pixel.depth)
+			if (EC_DEPTH_VALUE >= pixel.depth)
 				atomicXor(PixelBuffer.pixels[idx].seq_num, SHADOW_STENCIL);
 #elif MV_MODE == MV_OR
-			if (gl_FragDepth >= pixel.depth)
+			if (EC_DEPTH_VALUE >= pixel.depth)
 				atomicOr(PixelBuffer.pixels[idx].seq_num, SHADOW_STENCIL);
 #elif MV_MODE == MV_INCLUSION
 			uint prev_val = atomicAnd(PixelBuffer.pixels[idx].seq_num, ~(SHADOW_STENCIL));
@@ -854,6 +1000,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const VertexShaderParams&
 	VulkanSource src;
 	src.addConstant("pp_Gouraud", (int)params.gouraud)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addSource(GouraudSource);
 	if (params.naomi2)
 		src.addConstant("pp_TwoVolumes", (int)params.twoVolume)
@@ -883,10 +1030,12 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FragmentShaderParam
 		.addConstant("ColorClamping", (int)params.clamping)
 		.addConstant("pp_Palette", params.palette)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addConstant("PASS", params.pass == Pass::ColorPre ? (int)Pass::Color : (int)params.pass)
 		.addConstant("EASYCAST_NOSTENCIL", params.pass == Pass::ColorPre ? 1 : 0)
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
 		.addConstant("EASYCAST_OIT_AGG", easycast_oit::agg() && params.pass == Pass::OIT ? 1 : 0)
+        .addConstant("EASYCAST_SLOT", easycast_oit::slotEnabled() && params.pass==Pass::OIT ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() && params.pass == Pass::OIT ? "writeonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(GouraudSource)
@@ -905,6 +1054,10 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FinalShaderParams& 
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
 		.addConstant("EASYCAST_OIT_LOCAL", easycast_oit::local() ? 1 : 0)
 		.addConstant("EASYCAST_OIT_SEL", easycast_oit::sel() ? 1 : 0)
+        .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 0) || easycast_oit::trimEnabled() ? 1 : 0)
+        .addConstant("EASYCAST_DIRECT", easycast_oit::directEnabled() ? 1 : 0)
+        .addConstant("EASYCAST_TAIL42", (mask42() & Depth42) ? 1 : 0)
+        .addConstant("EASYCAST_VISIBLE", easycast_oit::trimEnabled() ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() ? "readonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(OITShaderHeader)
@@ -932,6 +1085,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const ModVolShaderParams&
 		src.addSource(N2ModVolVertexShaderSource);
 	else
 		src.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 			.addSource(ModVolVertexShaderSource);
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eVertex, src.generate());
 }
@@ -939,6 +1093,7 @@ vk::UniqueShaderModule OITShaderManager::compileModVolFragmentShader(bool divPos
 {
 	VulkanSource src;
 	src.addConstant("DIV_POS_Z", (int)divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(divPosZ))
 		.addSource(OITShaderHeader)
 		.addSource(OITModifierVolumeShader);
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eFragment, src.generate());
@@ -949,6 +1104,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const TrModVolShaderParam
 	src.addConstant("MAX_PIXELS_PER_FRAGMENT", maxLayers)
 		.addConstant("MV_MODE", (int)params.mode)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(OITShaderHeader)
 		.addSource(OITTranslucentModvolShaderSource);

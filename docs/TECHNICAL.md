@@ -27,7 +27,7 @@ A confirmed swap returns exit code 75. The launcher restores the panel state and
 
 ## Environment switches
 
-Every EasyCast change can be switched off for comparison, without rebuilding. Set them in the tile script before
+The following runtime controls remain available. Set variables in the tile script before
 `exec python3 ...run.py`. Value `0` switches a feature off unless noted.
 
 | Variable | Default | What |
@@ -46,14 +46,11 @@ Every EasyCast change can be switched off for comparison, without rebuilding. Se
 | `EASYCAST_DISC_PREFETCH` | on | disc read-ahead |
 | `EASYCAST_ASYNC_SAVE` | on | savestates written in the background |
 | `EASYCAST_PIN` | `Flycast-emu=3;Flycast-rend=0-2;Flycast-aica=1` | thread to core pinning |
-| `EASYCAST_OIT_Z1` | on | per-pixel mode: opaque geometry drawn once |
-| `EASYCAST_HITCH=<file>` | off | stutter catcher: every frame longer than `EASYCAST_HITCH_MS` with its cause |
-| `EASYCAST_TIMELINE=<file>` | off | per-frame timeline of the emulation and render threads |
-| `EASYCAST_BLOCKDUMP=<file>` | off | map of translated SH4 blocks (for profiling) |
+## Diagnostics in 0.3.3
 
-The run log (`userdata/logs/run-*.log`) gets one line per 5 s for most features: FPS (`EASYCAST_SAMPLE`), GPU time
-and clock (`EASYCAST_GPU`, `EASYCAST_GPUFREQ`), skipped wait loops (`EASYCAST_IDLE`), sound thread
-(`EASYCAST_AICA`), CPU clock and temperatures (`EASYCAST_HARDWARE`).
+The release keeps startup, exit and error diagnostics. When a session fails, the launcher can show the error code, hardware, available memory at exit and relevant log excerpts. Failure summaries can include a game title or path. Check for private details before sharing a photo.
+
+Production builds exclude the periodic CPU and GPU reports, timeline, hitch dumps and block map. The Vulkan timestamps and fence waits still drive the Mali clock controller. See [measurements](BENCHMARKS.md) and [implementation notes](EXPERIMENTS.md) for profiling builds and limits.
 
 ## Files
 

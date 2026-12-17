@@ -1,7 +1,7 @@
 // EasyCast (Claude): GPU time of the main screen pass via Vulkan timestamps.
 // Writes one line every ~5 s:  EASYCAST_GPU interval_ms frames avg_us max_us busy_pct
 // Only the screen pass command buffer is measured (ScreenDrawer per-triangle, OITScreenDrawer per-pixel;
-// not render-to-texture passes or the final blit). Always on (as in 0.1.6).
+// not render-to-texture passes or the final blit). Keep timestamps for Mali frequency control even without benchmark logging.
 #pragma once
 #include "vulkan.h"
 #include "easycast_gpufreq.h"
@@ -59,6 +59,7 @@ inline void begin(vk::CommandBuffer cmd, vk::Device device, vk::PhysicalDevice p
 	if (!ensure(device, phys, queueFamily))
 		return;
 	State &s = st();
+#ifdef EASYCAST_BENCH_TOOLS
 	{	// 0.2.0: any gap > 150 ms between screen frames is logged with the last GPU clock change (stall hunting)
 		static std::chrono::steady_clock::time_point last {};
 		auto t = std::chrono::steady_clock::now();
@@ -68,18 +69,25 @@ inline void begin(vk::CommandBuffer cmd, vk::Device device, vk::PhysicalDevice p
 			easycast_diag::Delta x;
 			dd.take(x);		// what happened since the previous screen frame
 			if (gap > 150) {
+#ifdef EASYCAST_MALI_DEVFREQ
 				auto &d = easycast_gpufreq::dev();
 				long long ago = d.lastChange.time_since_epoch().count() == 0 ? -1 :
 						(long long)std::chrono::duration_cast<std::chrono::milliseconds>(t - d.lastChange).count();
+				uint64_t changeMhz = d.lastChangeMhz;
+#else
+				long long ago = -1;
+				uint64_t changeMhz = 0;
+#endif
 				std::fprintf(stderr, "EASYCAST_STALL t_ms=%lld gap_ms=%lld pipes=%llu pipe_ms=%llu tex=%llu tex_ms=%llu "
 						"disc_reads=%llu disc_ms=%llu gpufreq_change_ago_ms=%lld to_mhz=%llu\n", easycast_diag::tMs(), gap,
 						(unsigned long long)x.pipes, (unsigned long long)(x.pipeNs / 1000000), (unsigned long long)x.texs,
 						(unsigned long long)(x.texNs / 1000000), (unsigned long long)x.discReads,
-						(unsigned long long)(x.discNs / 1000000), ago, (unsigned long long)d.lastChangeMhz);
+						(unsigned long long)(x.discNs / 1000000), ago, (unsigned long long)changeMhz);
 			}
 		}
 		last = t;
 	}
+#endif
 	uint32_t slot = s.frame % SLOTS;
 	// collect the result this slot held SLOTS frames ago (long done by now; skip if not ready)
 	if (s.written[slot]) {
@@ -88,18 +96,23 @@ inline void begin(vk::CommandBuffer cmd, vk::Device device, vk::PhysicalDevice p
 		if (r == vk::Result::eSuccess) {
 			uint64_t d = (ts[1] - ts[0]) & s.mask;
 			uint64_t ns = (uint64_t)(d * s.periodNs);
+#ifdef EASYCAST_BENCH_TOOLS
 			if (ns > 30000000ull)
 				std::fprintf(stderr, "EASYCAST_GPUSLOW t_ms=%lld gpu_ms=%llu (frame of ~%u frames ago)\n",
 						easycast_diag::tMs(), (unsigned long long)(ns / 1000000), SLOTS);
 			s.sumNs += ns;
 			if (ns > s.maxNs) s.maxNs = ns;
 			s.count++;
-			easycast_gpufreq::dev().frame(ns);		// 0.2.0: the emulator picks the GPU clock
+#endif
+#ifdef EASYCAST_MALI_DEVFREQ
+			easycast_gpufreq::dev().frame(ns);
+#endif
 		}
 		s.written[slot] = false;
 	}
 	cmd.resetQueryPool(s.pool, slot * 2, 2);
 	cmd.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, s.pool, slot * 2);
+#ifdef EASYCAST_BENCH_TOOLS
 	auto now = std::chrono::steady_clock::now();
 	auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - s.t0).count();
 	if (ms >= 5000) {
@@ -107,11 +120,15 @@ inline void begin(vk::CommandBuffer cmd, vk::Device device, vk::PhysicalDevice p
 		std::fprintf(stderr, "EASYCAST_GPU interval_ms=%lld frames=%u avg_us=%llu max_us=%llu busy_pct=%.1f\n",
 				(long long)ms, s.count, (unsigned long long)(s.count ? s.sumNs / s.count / 1000 : 0),
 				(unsigned long long)(s.maxNs / 1000), busy);
+#ifdef EASYCAST_MALI_DEVFREQ
 		easycast_gpufreq::dev().report();
+#endif
 		s.sumNs = s.maxNs = 0;
 		s.count = 0;
 		s.t0 = now;
 	}
+#endif
+
 }
 
 // right before the frame's command buffer is ended

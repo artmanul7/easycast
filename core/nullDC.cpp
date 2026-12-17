@@ -1,4 +1,14 @@
 #ifndef LIBRETRO
+#include <cstdlib>
+static inline bool easycastStateProfile()
+{
+#ifdef EASYCAST_BENCH_TOOLS
+    return std::getenv("EASYCAST_STATE_PROFILE") != nullptr;
+#else
+    return false;
+#endif
+}
+
 #include "types.h"
 #include "emulator.h"
 #include "state_io.h"
@@ -471,14 +481,14 @@ bool dc_loadChecked(int index, void (*beforeRestore)())
 	}
 
 	const auto unpacked = Clock::now();
-	if (std::getenv("EASYCAST_STATE_PROFILE")) std::fprintf(stderr, "STATE_UNPACKED\n");
+	if (easycastStateProfile()) std::fprintf(stderr, "STATE_UNPACKED\n");
 	bool loaded = false;
 	try {
 		Deserializer deser(data, total_size);
 		if (beforeRestore) beforeRestore();
 		emu.loadstate(deser);
 		loaded = true;
-		if (std::getenv("EASYCAST_STATE_PROFILE")) {
+		if (easycastStateProfile()) {
 			auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b-a).count(); };
 			const auto done = Clock::now();
 			std::fprintf(stderr, "STATE_LOAD wait=%.2f open=%.2f read=%.2f restore=%.2f total=%.2f\n",

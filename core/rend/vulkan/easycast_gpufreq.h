@@ -82,7 +82,8 @@ struct Controller {
 	}
 };
 
-#if defined(__linux__) && !defined(EASYCAST_GPUFREQ_HOST_TEST)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(EASYCAST_GPUFREQ_HOST_TEST)
+#define EASYCAST_MALI_DEVFREQ
 static const char *DEV = "/sys/class/devfreq/fde60000.gpu/";
 
 inline std::string readFile(const std::string &p)
@@ -147,21 +148,29 @@ struct Device {
 	{
 		if (!init()) return;
 		c.fenceNs += fenceNs.exchange(0, std::memory_order_relaxed);
+#ifdef EASYCAST_BENCH_TOOLS
 		shareFrames[c.idx]++;
+#endif
 		int n = c.frame(gpuNs);
 		if (n >= 0) {
+#ifdef EASYCAST_BENCH_TOOLS
 			lastChangeMhz = c.freqs[n] / 1000000;
 			lastChange = std::chrono::steady_clock::now();
 			const uint64_t w0 = easycast_diag::nowNs();
+#endif
 			if (!writeFile(std::string(DEV) + "max_freq", c.freqs[n]))
 				std::fprintf(stderr, "EASYCAST_GPUFREQ write failed\n");
+#ifdef EASYCAST_BENCH_TOOLS
 			std::fprintf(stderr, "EASYCAST_GPUFREQ set t_ms=%lld mhz=%llu write_us=%llu\n", easycast_diag::tMs(),
 					(unsigned long long)lastChangeMhz, (unsigned long long)((easycast_diag::nowNs() - w0) / 1000));
+#endif
+
 		}
 	}
 	std::chrono::steady_clock::time_point lastChange {};
 	uint64_t lastChangeMhz = 0;
 
+#ifdef EASYCAST_BENCH_TOOLS
 	// one line every ~5 s from the GPU timer report
 	void report()
 	{
@@ -182,7 +191,7 @@ struct Device {
 				(unsigned long long)(c.freqs[c.idx] / 1000000), c.changes, shares.c_str(), cur.c_str());
 		c.changes = 0;
 	}
-
+#endif
 	~Device()
 	{
 		if (ready) writeFile(std::string(DEV) + "max_freq", c.freqs.back());	// leave the GPU as we found it

@@ -148,7 +148,7 @@ if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
 		OUTPUT_STRIP_TRAILING_WHITESPACE
 	)
 else()
-	set(GIT_VERSION "v0.3.2")
+	set(GIT_VERSION "v0.3.3")
 	set(GIT_HASH "000000000")
 endif()
 
@@ -321,7 +321,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 		$<$<OR:$<BOOL:${MINGW}>,$<BOOL:${MSVC}>>:_USE_MATH_DEFINES>)
 
 if(UNIX AND NOT ANDROID AND NOT APPLE)
-	# Локальная правка: сборка на Windows под ARM Linux, getconf тут нет. На приставке страница 4 КБ (проверено).
+	# Р›РѕРєР°Р»СЊРЅР°СЏ РїСЂР°РІРєР°: СЃР±РѕСЂРєР° РЅР° Windows РїРѕРґ ARM Linux, getconf С‚СѓС‚ РЅРµС‚. РќР° РїСЂРёСЃС‚Р°РІРєРµ СЃС‚СЂР°РЅРёС†Р° 4 РљР‘ (РїСЂРѕРІРµСЂРµРЅРѕ).
 	set(PAGE_SIZE 4096)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE PAGE_SIZE=${PAGE_SIZE})
 endif()
@@ -1321,7 +1321,7 @@ if(NOT LIBRETRO)
 				MACOSX_BUNDLE_LONG_VERSION_STRING "${GIT_VERSION}"
 				MACOSX_BUNDLE_SHORT_VERSION_STRING "${TAG_VERSION}"
 				MACOSX_BUNDLE_BUNDLE_VERSION "${GIT_HASH}"
-				MACOSX_BUNDLE_COPYRIGHT "Copyright © ${YEAR} Flycast contributors. All rights reserved."
+				MACOSX_BUNDLE_COPYRIGHT "Copyright В© ${YEAR} Flycast contributors. All rights reserved."
 				MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/shell/apple/emulator-ios/plist.in
 
 				XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
@@ -1391,7 +1391,7 @@ if(NOT LIBRETRO)
 				MACOSX_BUNDLE_SHORT_VERSION_STRING "${TAG_VERSION}"
 				MACOSX_BUNDLE_BUNDLE_VERSION "${GIT_HASH}"
 				MACOSX_BUNDLE_BUNDLE_NAME "Flycast"
-				MACOSX_BUNDLE_COPYRIGHT "Copyright © ${YEAR} Flycast contributors. All rights reserved."
+				MACOSX_BUNDLE_COPYRIGHT "Copyright В© ${YEAR} Flycast contributors. All rights reserved."
 				XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf"
 				XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT[variant=RelWithDebInfo] "dwarf-with-dsym"
 				XCODE_ATTRIBUTE_CLANG_DEBUG_INFORMATION_LEVEL[variant=RelWithDebInfo] "line-tables-only"
@@ -1547,6 +1547,15 @@ if(NOT WIN32)
     foreach(EASYCAST_SOURCE IN LISTS EASYCAST_SOURCES)
         if(EASYCAST_SOURCE MATCHES "(^|/)core/deps/")
             set_property(SOURCE "${EASYCAST_SOURCE}" APPEND PROPERTY COMPILE_OPTIONS -fno-lto)
+        endif()
+    endforeach()
+endif()
+
+set(EASYCAST_PGO_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/easycast-arm64.profdata" CACHE FILEPATH "Optional Clang profile for Android ARM64")
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${EASYCAST_PGO_PROFILE}")
+    foreach(ecfile IN LISTS EASYCAST_SOURCES)
+        if(ecfile MATCHES "(^|/)core/(hw|rec-ARM64|rend|audio|oslib|linux)/.*[.]cpp$" OR ecfile MATCHES "(^|/)core/emulator[.]cpp$")
+            set_property(SOURCE "${ecfile}" APPEND PROPERTY COMPILE_OPTIONS -fprofile-instr-use=${EASYCAST_PGO_PROFILE})
         endif()
     endforeach()
 endif()

@@ -27,9 +27,10 @@
 class CommandPool : public FlightManager
 {
 public:
+	bool transferSlotReady() const { return slotReady; }
 	void Init(size_t chainSize = 2);
 	void Term();
-	void BeginFrame();
+	void BeginFrame(vk::CommandPoolResetFlags flags = vk::CommandPoolResetFlagBits::eReleaseResources);
 	void EndFrame();
 	void EndFrameAndWait();
 	vk::CommandBuffer Allocate(bool submitLast = false);
@@ -43,6 +44,7 @@ public:
 	}
 
 private:
+	bool slotReady = false;
 	int index = 0;
 	std::vector<std::vector<vk::UniqueCommandBuffer>> freeBuffers;
 	std::vector<std::vector<vk::UniqueCommandBuffer>> inFlightBuffers;

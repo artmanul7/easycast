@@ -1,5 +1,9 @@
 # EasyCast Duo on BananaOS
 
+## Hardware and defaults
+
+RG DS has two touch panels at 640×480. RG DS Plus has two 1024×768 panels with touch only on the lower one. Leave the dashboard below the game on Plus for touch controls. The on-game FPS counter and D-pad/analog swap start off in 0.3.3. These preferences stay as configured when updating. The dashboard shows FPS separately.
+
 ## Set up the second screen
 
 Press **F** during a game to open the emulator menu, then go to **Settings → Duo**. You can also open Settings from the game library. Screen selection and brightness controls have moved here from Video.

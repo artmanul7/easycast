@@ -92,6 +92,7 @@ def launch_sessions(cfg, path, log, args):
         side = 'bottom' if screen and screen[1] == '1' else 'top'
         os.environ['SDL_KMSDRM_FIRST'] = 'DSI-1' if side == 'bottom' else 'DSI-2'
         log('EASYCAST_DUO launch screen=' + side + ' restart=' + str(attempt))
+        log(f'EASYCAST_RENDERER {renderer}')
         panel = PanelPower(log)
         bright = GameBrightness(text, log)
         try:
@@ -232,21 +233,20 @@ def main():
         failure = ('EC-204', 'GPU driver cleanup failed')
     if failure:
         title = f'EasyCast {version}  |  {failure[0]}'
-        lines = diagnostics.report_lines(info, failure, renderer_line, restore_failed)
         summary = logs / 'last-error.txt'
+        previous = None
         if failure[0] == 'EC-101':
             previous = diagnostics.previous_graphics_failure(summary, previous_log)
-            if previous:
-                lines.append(previous)
+        lines = diagnostics.report_lines(info, failure, renderer_line, restore_failed,
+                                         diagnostics.current_session(path), previous)
         try:
             summary.write_text('\n'.join([title, *lines, '', path.name, '']), encoding='utf-8')
         except OSError as exc:
             log('Error summary: ' + str(exc))
-        if os.environ.get('EASYCAST_BENCHMARK') != '1':
-            try:
-                from ui import message
-                message(title, lines + ['', 'Take a photo of this screen and send it to us.'])
-            except Exception as exc: log('Status screen: ' + str(exc))
+        try:
+            from ui import message
+            message(title, lines + [path.name, 'Take a photo of this screen and send it to us.'])
+        except Exception as exc: log('Status screen: ' + str(exc))
         return 1
     return status
 
