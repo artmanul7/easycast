@@ -26,6 +26,18 @@ The largest gains in these scenes came from Full MMU in Sega Rally 2 and Per Pix
 
 The final two columns measure different things. A faster GPU pass can still coincide with a long gap while the CPU waits. In the Per Pixel fight the GPU stayed near full utilization and completed many more frames. In the notebook it reached the game's 30 FPS target and needed less GPU time. In the RE3 movie the counter describes emulator output, not the encoded movie rate. A separate audio underrun counter was unavailable on this board.
 
+## CPU savings at the 60 FPS ceiling
+
+The games below kept the same output rate to within 0.1 FPS. At that ceiling, CPU time to deliver a frame is a more useful comparison than the change in FPS.
+
+| Scene | CPU utilization across four cores | CPU ms per frame | Less CPU time per frame |
+|---|---:|---:|---:|
+| DOA2 Per Triangle | 44.5% → 39.8% | 29.72 → 26.53 | 10.7% |
+| Crazy Taxi | 34.9% → 32.8% | 23.27 → 21.84 | 6.2% |
+| Sonic Adventure 2 | 35.3% → 32.8% | 23.54 → 21.91 | 7.0% |
+
+CPU time is summed across the emulator's threads. It can exceed the 16.7 ms wall-clock frame interval. We divide the process CPU seconds per second by output FPS for each run, then compare version means using unrounded values. These short scenes show lower CPU demand. Energy consumption, battery life and long-session temperatures need separate measurements.
+
 ## Shenmue and the long frame
 
 | Per Pixel intro | First pass 0.3.2 | Repeat 0.3.2 | First pass 0.3.3 | Repeat 0.3.3 |

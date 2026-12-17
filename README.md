@@ -2,6 +2,8 @@
 
 <h1 align="center">EasyCast 0.3.3</h1>
 
+**English** · [Русский](README.ru.md)
+
 **Dreamcast on the Anbernic RG DS and RG DS Plus with BananaOS.** EasyCast is a fork of [Flycast 2.7](https://github.com/flyinghead/flycast). Play on either display and use the other as a live VMU, a touch dashboard or a larger LCD.
 
 [Release](https://github.com/artmanul7/easycast/releases/tag/v0.3.3) · [Duo guide](docs/DUO.md) · [26 runs](docs/BENCHMARKS.md) · [Experiments and code](docs/EXPERIMENTS.md) · [Build](docs/BUILDING.md)
@@ -29,16 +31,18 @@ Fresh installs start with **Show FPS Counter** and **Swap D-Pad and analog stick
 
 We compared 0.3.2 and the instrumented 0.3.3 candidate on **RG DS, 3 GB, BananaOS 0.8.0**, with sound, dashboard, native resolution and frame skipping off. Values are mean emulator FPS in specific save-state scenes. A 60 FPS ceiling hides some CPU savings.
 
-| Scene | 0.3.2 → 0.3.3 | Change |
+| Scene | FPS 0.3.2 → 0.3.3 | Measured benefit |
 |---|---:|---:|
-|DOA2 Per Triangle|59.90 → 59.95|+0.1%|
-|DOA2 Per Pixel|32.31 → 50.13|+55.2%|
-|Shenmue notebook|21.02 → 29.94|+42.5%|
-|Shenmue intro|28.72 → 29.71|+3.5%|
-|Crazy Taxi|59.95 → 59.99|+0.1%|
-|Sonic Adventure 2|59.90 → 59.90|0.0%|
-|Resident Evil 3 movie|53.91 → 59.93|+11.2%|
-|Sega Rally 2 Full MMU|29.27 → 48.03|+64.1%|
+| DOA2 Per Triangle | 59.90 → 59.95 | **10.7% less CPU time per frame** |
+| DOA2 Per Pixel | 32.31 → 50.13 | +55.2% FPS |
+| Shenmue notebook | 21.02 → 29.94 | +42.5% FPS |
+| Shenmue intro | 28.72 → 29.71 | +3.5% FPS |
+| Crazy Taxi | 59.95 → 59.99 | **6.2% less CPU time per frame** |
+| Sonic Adventure 2 | 59.90 → 59.90 | **7.0% less CPU time per frame** |
+| Resident Evil 3 movie | 53.91 → 59.93 | +11.2% FPS |
+| Sega Rally 2 Full MMU | 29.27 → 48.03 | +64.1% FPS |
+
+In the three scenes already near 60 FPS, EasyCast used less CPU time to deliver each frame. GPU utilization stayed similar. We did not measure battery life.
 
 **Sega Rally 2 still falls short of 60 FPS.** Shenmue has an early pause in both versions. The first run may also stutter while Vulkan pipelines compile. The [full report](docs/BENCHMARKS.md) covers CPU, GPU, memory, frame intervals, cache effects and test limits. The public binary omits the benchmark instrumentation.
 
@@ -75,14 +79,21 @@ This release targets **aarch64 BananaOS with kernel `7.2.7-banana`**. EasyCast l
 
 The [experiment log](docs/EXPERIMENTS.md) covers successful changes, regressions and approaches we set aside. The [earlier development notes](docs/DEVELOPMENT.md) cover the original RG DS Plus work. See the [technical notes](docs/TECHNICAL.md) and [build guide](docs/BUILDING.md) for the launcher, memory, Vulkan and kernel integration.
 
-**Potential targets for source ports** include the devices below. The BananaOS archive and its kernel module are specific to the target system. A port needs its own GPU integration, display handling, controls, memory budget and testing.
+These handhelds may benefit from the ARM64 recompiler and video texture changes. We have not tested EasyCast on them. Each port needs a compatible driver, display and control mappings, and a memory check. Confirm the chip on your hardware revision before building.
 
-| Hardware family | Examples for port developers |
-|---|---|
-| RK3566 | Anbernic RG353 series, RG503 and RG ARC series, Powkiddy RGB30, RK2023, RGB20SX and X55, Miyoo Flip |
-| RK3562 | [AISLPC RG52 MINI](https://aislpc.com/blogs/user-manual/aislpc-rg52-mini-user-manual), [Pocket AIS, RG43H PRO and RG43V PRO](https://aislpc.com/pages/download-center) |
+**RK3566**
 
-AISLPC lists a shared RK3562 firmware target for these four models. The ARM64 recompiler and video upload work are candidates for reuse. We have no EasyCast performance or driver compatibility results on these devices.
+- **Anbernic** — RG353M, RG353P, RG353PS, RG353V, RG353VS, RG503, RG ARC-D, RG ARC-S
+- **Powkiddy** — RGB10 Max 3, RGB20 Pro, RGB20SX, RGB30, RK2023, X35H, X35S, X55
+- **MINILOONG** — Pocket 1
+- **Miyoo** — Flip
+- **Game Kiddy** — GKD Mini Plus, GKD Mini Plus Classic
+- **GameMT** — E5 Plus, E6 Plus
+- **Game Console** — R40S, R46S
+
+**RK3562**
+
+- **AISLPC** — RG52 MINI, Pocket AIS, RG43H PRO, RG43V PRO
 
 ## Sources and acknowledgements
 
@@ -91,7 +102,3 @@ AISLPC lists a shared RK3562 firmware target for these four models. The ARM64 re
 The emulator is based on Flycast and distributed under the [GPL](LICENSE). The source bundle includes the patched SDL2 and kernel module sources and build inputs. The unchanged proprietary Arm/Rockchip userspace driver from [ROCKNIX/libmali](https://github.com/ROCKNIX/libmali) is covered by its own included licence. Supply your own game files. EasyCast is independent of SEGA. AI assisted development.
 
 Thank you to the **BananaOS community**, everyone who tested on real hardware, reported bugs or shared measurements, and the developers behind Flycast, its forks, BananaOS and the graphics stack. Reports with the game, scene, hardware, OS version, video settings and reproduction steps are especially useful.
-
-## По-русски
-
-Установите EasyCast в магазине BananaOS или обновите через **Settings → About → Check for updates**. Игры лежат в `/data/roms/dreamcast`. В разделе **Duo** можно настроить второй экран, VMU и яркость. Перед сменой экранов сохранитесь. В Shenmue выбирайте Per Pixel. На RG DS Plus сенсор работает только снизу. Замеры 0.3.3 проведены на обычной RG DS.

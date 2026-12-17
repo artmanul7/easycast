@@ -8,18 +8,20 @@ This release improves Vulkan Per Pixel transparency, ARM64 execution, Windows CE
 
 We tested the 0.3.3 candidate against 0.3.2 on BananaOS 0.8.0 with sound, the VMU dashboard, 1× resolution and no frame skipping. These are averages from specific save states. The public package removes the benchmark instrumentation.
 
-| Scene | FPS before → after | Change |
+| Scene | FPS 0.3.2 → 0.3.3 | Measured benefit |
 |---|---:|---:|
-|DOA2 Per Triangle|59.90 → 59.95|+0.1%|
-|DOA2 Per Pixel|32.31 → 50.13|+55.2%|
-|Shenmue notebook|21.02 → 29.94|+42.5%|
-|Shenmue intro|28.72 → 29.71|+3.5%|
-|Crazy Taxi|59.95 → 59.99|+0.1%|
-|Sonic Adventure 2|59.90 → 59.90|0.0%|
-|Resident Evil 3 movie|53.91 → 59.93|+11.2%|
-|Sega Rally 2 Full MMU|29.27 → 48.03|+64.1%|
+| DOA2 Per Triangle | 59.90 → 59.95 | **10.7% less CPU time per frame** |
+| DOA2 Per Pixel | 32.31 → 50.13 | +55.2% FPS |
+| Shenmue notebook | 21.02 → 29.94 | +42.5% FPS |
+| Shenmue intro | 28.72 → 29.71 | +3.5% FPS |
+| Crazy Taxi | 59.95 → 59.99 | **6.2% less CPU time per frame** |
+| Sonic Adventure 2 | 59.90 → 59.90 | **7.0% less CPU time per frame** |
+| Resident Evil 3 movie | 53.91 → 59.93 | +11.2% FPS |
+| Sega Rally 2 Full MMU | 29.27 → 48.03 | +64.1% FPS |
 
-[All 26 runs with CPU, GPU and memory](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/BENCHMARKS.md) · [What worked, what regressed and why](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/EXPERIMENTS.md)
+In the three scenes already near 60 FPS, EasyCast used less CPU time to deliver each frame. GPU utilization stayed similar. We did not measure battery life.
+
+[All 26 runs with CPU, GPU and memory](docs/BENCHMARKS.md) · [What worked, what regressed and why](https://github.com/artmanul7/easycast/blob/v0.3.3/docs/EXPERIMENTS.md)
 
 ### Install or update
 
