@@ -46,6 +46,18 @@ In the three scenes already near 60 FPS, EasyCast used less CPU time to deliver 
 
 **Sega Rally 2 still falls short of 60 FPS.** Shenmue has an early pause in both versions. The first run may also stutter while Vulkan pipelines compile. The [full report](docs/BENCHMARKS.md) covers CPU, GPU, memory, frame intervals, cache effects and test limits. The public binary omits the benchmark instrumentation.
 
+## Flycast 2.7 vs EasyCast 0.3.3 on RG DS
+
+For this comparison we built Flycast 2.7 with EasyCast’s BananaOS display adapter. Both builds used the same Arm Vulkan driver, Per Triangle rendering and identical save states, with the dashboard and profile-guided optimization (PGO) off. Each value averages two short runs per build.
+
+| Game at 1× | Flycast FPS | EasyCast FPS | Less CPU time per frame |
+|---|---:|---:|---:|
+| DOA2 Per Triangle | 48.29 | 60.00 | **23.3%** |
+| Crazy Taxi | 59.61 | 59.99 | **21.8%** |
+| Sonic Adventure 2 | 59.71 | 59.93 | **23.7%** |
+
+**At 2×**, GPU utilization reached 99–100% in both builds. Frame rates were nearly identical, while EasyCast used 11–16% less CPU time per frame.
+
 ## Screens and controls
 
 | Model | Displays | Touch input | Memory |
