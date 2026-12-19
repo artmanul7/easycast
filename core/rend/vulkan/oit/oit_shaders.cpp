@@ -445,8 +445,15 @@ uint sort_key[MAX_PIXELS_PER_FRAGMENT];
 #endif
 
 
+#if EASYCAST_DIRECT == 1
+int fillAndSortFragmentArray(ivec2 coords, out bool plain)
+#else
 int fillAndSortFragmentArray(ivec2 coords)
+#endif
 {
+#if EASYCAST_DIRECT == 1
+    plain = false;
+#endif
 #if EASYCAST_OIT_LOCAL == 1
 	// EasyCast: every fragment is read once; the insertion sort compares local copies (same order as below)
 	uint idx = abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
@@ -478,6 +485,9 @@ int fillAndSortFragmentArray(ivec2 coords)
     if (node==EOL) return 0;
     if ((TrPolyParam.tr_poly_params[0].tsp_isp_pcw & 2) != 0)
     {
+#if EASYCAST_DIRECT == 1
+        plain = true;
+#endif
         int kept=0;
         bool covered=false;
         float cutDepth=0.0;
@@ -618,12 +628,32 @@ vec4 resolveAlphaBlend(ivec2 coords) {
 		prevPos = bestPos;
 		const Pixel pixel = best;
 #else
-	int num_frag = fillAndSortFragmentArray(coords);
+	#if EASYCAST_DIRECT == 1
+    bool plain;
+    int num_frag = fillAndSortFragmentArray(coords, plain);
+#else
+    int num_frag = fillAndSortFragmentArray(coords);
+#endif
 	
 	vec4 finalColor = subpassLoad(tex);
 	vec4 secondaryBuffer = vec4(0.0); // Secondary accumulation buffer
 	
-	for (int i = 0; i < num_frag; i++)
+	#if EASYCAST_DIRECT == 1
+    // Same 0x94 guard as the visible-list pass. Shadows affect RGB only.
+    if (plain)
+    {
+        for (int j = 0; j < num_frag; ++j)
+        {
+            const Pixel p = PixelBuffer.pixels[pixel_list[j]];
+            vec4 source = unpackColors(p.color);
+            if (isShadowed(p))
+                source.rgb *= uniformBuffer.shade_scale_factor;
+            finalColor = clamp(finalColor * vec4(1.0 - source.a) + source * vec4(source.a), 0.0, 1.0);
+        }
+    }
+    else
+#endif
+    for (int i = 0; i < num_frag; i++)
 	{
 		const Pixel pixel = PixelBuffer.pixels[pixel_list[i]];
 #endif
@@ -977,6 +1007,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FinalShaderParams& 
 		.addConstant("EASYCAST_OIT_LOCAL", easycast_oit::local() ? 1 : 0)
 		.addConstant("EASYCAST_OIT_SEL", easycast_oit::sel() ? 1 : 0)
         .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 0) || easycast_oit::trimEnabled() ? 1 : 0)
+        .addConstant("EASYCAST_DIRECT", easycast_oit::directEnabled() ? 1 : 0)
         .addConstant("EASYCAST_VISIBLE", easycast_oit::trimEnabled() ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() ? "readonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
