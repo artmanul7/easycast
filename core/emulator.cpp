@@ -742,6 +742,7 @@ void Emulator::runInternal()
 
 void Emulator::unloadGame()
 {
+	easycast_savestate_wait();
 	try {
 		stop();
 	} catch (...) { }
