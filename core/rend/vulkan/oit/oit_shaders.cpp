@@ -23,6 +23,8 @@
 #include "rend/gl4/glsl.h"
 #include "cfg/option.h"
 #include "easycast_oit.h"
+extern bool ecDepth44(bool divPosZ);
+
 
 namespace {
 enum Trial42 : unsigned { Counter42=1, Cold42=2, Float42=4, Depth42=16, Mmu42=32 };
@@ -82,13 +84,25 @@ void main()
 	vtx_uv.xy *= vpos.z;
 	vtx_uv1 *= vpos.z;
 	vpos.w = 1.0;
-	vpos.z = 0.0;
+#if EC_FAST_DEPTH == 1
+    highp float iw = max(0.0, vpos.z);
+    vpos.z = iw <= 65536.0 ? iw * (1.0 / 131072.0) : 1.0 - 32768.0 / iw;
+#else
+    vpos.z = 0.0;
+#endif
 #endif
 	gl_Position = vpos;
 }
 )";
 
 static const char OITShaderHeader[] = R"(
+#if EC_FAST_DEPTH == 1
+#define EC_DEPTH_VALUE gl_FragCoord.z
+#define EC_SET_DEPTH(z)
+#else
+#define EC_DEPTH_VALUE gl_FragDepth
+#define EC_SET_DEPTH(z) setFragDepth(z)
+#endif
 #ifndef EASYCAST_OIT_AGG
 #define EASYCAST_OIT_AGG 0
 #endif
@@ -258,12 +272,12 @@ layout (set = 0, binding = 2) uniform sampler2D fog_table;
 static const char OITFragmentShaderMain[] = R"(
 void main()
 {
-	setFragDepth(vtx_uv.z);
+	EC_SET_DEPTH(vtx_uv.z);
 
 	#if PASS == PASS_OIT
 		// Manual depth testing
 		float frontDepth = subpassLoad(DepthTex).r;
-		if (gl_FragDepth < frontDepth)
+		if (EC_DEPTH_VALUE < frontDepth)
 			discard;
 	#endif
 
@@ -428,7 +442,7 @@ void main()
 		
 		Pixel pixel;
 		pixel.color = packColors(clamp(color, vec4(0.0), vec4(1.0)));
-		pixel.depth = gl_FragDepth;
+		pixel.depth = EC_DEPTH_VALUE;
 		pixel.seq_num = vtx_index;
 		pixel.next = atomicExchange(abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth], idx);
 		PixelBuffer.pixels[idx] = pixel;
@@ -442,7 +456,7 @@ layout (location = 0) in highp float depth;
 
 void main()
 {
-	setFragDepth(depth);
+	EC_SET_DEPTH(depth);
 }
 )";
 
@@ -828,7 +842,7 @@ layout (location = 0) in highp float depth;
 void main()
 {
 #if MV_MODE == MV_XOR || MV_MODE == MV_OR
-	setFragDepth(depth);
+	EC_SET_DEPTH(depth);
 #endif
 	ivec2 coords = ivec2(gl_FragCoord.xy);
 	
@@ -841,10 +855,10 @@ void main()
 		if (getShadowEnable(pp))
 		{
 #if MV_MODE == MV_XOR
-			if (gl_FragDepth >= pixel.depth)
+			if (EC_DEPTH_VALUE >= pixel.depth)
 				atomicXor(PixelBuffer.pixels[idx].seq_num, SHADOW_STENCIL);
 #elif MV_MODE == MV_OR
-			if (gl_FragDepth >= pixel.depth)
+			if (EC_DEPTH_VALUE >= pixel.depth)
 				atomicOr(PixelBuffer.pixels[idx].seq_num, SHADOW_STENCIL);
 #elif MV_MODE == MV_INCLUSION
 			uint prev_val = atomicAnd(PixelBuffer.pixels[idx].seq_num, ~(SHADOW_STENCIL));
@@ -986,6 +1000,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const VertexShaderParams&
 	VulkanSource src;
 	src.addConstant("pp_Gouraud", (int)params.gouraud)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addSource(GouraudSource);
 	if (params.naomi2)
 		src.addConstant("pp_TwoVolumes", (int)params.twoVolume)
@@ -1015,6 +1030,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FragmentShaderParam
 		.addConstant("ColorClamping", (int)params.clamping)
 		.addConstant("pp_Palette", params.palette)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addConstant("PASS", params.pass == Pass::ColorPre ? (int)Pass::Color : (int)params.pass)
 		.addConstant("EASYCAST_NOSTENCIL", params.pass == Pass::ColorPre ? 1 : 0)
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
@@ -1069,6 +1085,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const ModVolShaderParams&
 		src.addSource(N2ModVolVertexShaderSource);
 	else
 		src.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 			.addSource(ModVolVertexShaderSource);
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eVertex, src.generate());
 }
@@ -1076,6 +1093,7 @@ vk::UniqueShaderModule OITShaderManager::compileModVolFragmentShader(bool divPos
 {
 	VulkanSource src;
 	src.addConstant("DIV_POS_Z", (int)divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(divPosZ))
 		.addSource(OITShaderHeader)
 		.addSource(OITModifierVolumeShader);
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eFragment, src.generate());
@@ -1086,6 +1104,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const TrModVolShaderParam
 	src.addConstant("MAX_PIXELS_PER_FRAGMENT", maxLayers)
 		.addConstant("MV_MODE", (int)params.mode)
 		.addConstant("DIV_POS_Z", (int)params.divPosZ)
+        .addConstant("EC_FAST_DEPTH", (int)ecDepth44(params.divPosZ))
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(OITShaderHeader)
 		.addSource(OITTranslucentModvolShaderSource);

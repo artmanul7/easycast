@@ -19,6 +19,13 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "oit_drawer.h"
+#include "cfg/option.h"
+extern bool ecDepth44(bool divPosZ);
+static vk::Viewport ecViewport44(float x, float y, float w, float h)
+{
+    const bool direct = ecDepth44(config::NativeDepthInterpolation);
+    return vk::Viewport(x, y, w, h, direct ? 0.f : 1.f, direct ? 1.f : 0.f);
+}
 #include "easycast_oit.h"
 #include <cstring>
 
@@ -501,7 +508,7 @@ if (easycast_oit::slotEnabled() && !rendContext->isRTT && !settings.platform.isN
 				!!pixelBufferAddress);
 
         // Reset the pixel counter
-    	if (easycastSlotPoly)
+		if (easycastSlotPoly)
             cmdBuffer.fillBuffer(oitBuffers->getPixelCounterBuffer(), 0, sizeof(uint32_t), 640u*480u);
         else
             oitBuffers->ResetPixelCounter(cmdBuffer);
@@ -785,7 +792,7 @@ vk::CommandBuffer OITTextureDrawer::NewFrame()
 	framebuffer = device.createFramebufferUnique(vk::FramebufferCreateInfo(vk::FramebufferCreateFlags(),
 			rttPipelineManager->GetRenderPass(true, true), imageViews, width, height, 1));
 
-	commandBuffer.setViewport(0, vk::Viewport(0.0f, 0.0f, (float)width, (float)height, 1.0f, 0.0f));
+	commandBuffer.setViewport(0, ecViewport44(0.0f, 0.0f, (float)width, (float)height));
 	Rect scissor = matrices.getBaseScissor();
 	baseScissor = vk::Rect2D(vk::Offset2D(scissor.origin.x, scissor.origin.y), vk::Extent2D(scissor.size.x, scissor.size.y));
 	commandBuffer.setScissor(0, baseScissor);
@@ -860,7 +867,7 @@ vk::CommandBuffer OITScreenDrawer::NewFrame()
 	SetBaseScissor(viewport.extent);
 
 	currentCommandBuffer.setScissor(0, baseScissor);
-	currentCommandBuffer.setViewport(0, vk::Viewport((float)viewport.offset.x, (float)viewport.offset.y, (float)viewport.extent.width, (float)viewport.extent.height, 1.0f, 0.0f));
+	currentCommandBuffer.setViewport(0, ecViewport44((float)viewport.offset.x, (float)viewport.offset.y, (float)viewport.extent.width, (float)viewport.extent.height));
 
 	return currentCommandBuffer;
 }
