@@ -46,11 +46,20 @@ using namespace vixl::aarch64;
 #include "emulator.h"
 #include "hw/sh4/dyna/easycast_idle.h"
 
+
+namespace {
+enum Trial42 : unsigned { Counter42=1, Cold42=2, Float42=4, Depth42=16, Mmu42=32 };
+constexpr unsigned mask42() { return 55u; }
+}
+
 struct DynaRBI : RuntimeBlockInfo
 {
 	DynaRBI(Sh4Context& sh4ctx, Sh4CodeBuffer& codeBuffer)
 	: sh4ctx(sh4ctx), codeBuffer(codeBuffer) {}
 	u32 Relink() override;
+    // The branch patcher must leave the following slow paths intact.
+    u32 exitBytes42 = 0;
+    u32 tailBytes42 = 0;
 
 private:
 	Sh4Context& sh4ctx;
@@ -66,6 +75,8 @@ static void (*handleException)();
 struct DynaCode;
 
 static bool window40, pins40;
+static bool counter42, fp42;
+
 static DynaCode *pinThunk40;
 // One shared recovery stub per address register, width and operation.
 static DynaCode *slow40[32][16];
@@ -139,7 +150,13 @@ public:
 	Arm64Assembler(Sh4Context& sh4ctx, Sh4CodeBuffer& codeBuffer, void *buffer)
 	: MacroAssembler((u8 *)buffer, codeBuffer.getFreeSpace()), regalloc(this), sh4ctx(sh4ctx), codeBuffer(codeBuffer)
 	{
-		call_regs.push_back((const WRegister*)&w0);
+		// Do not let VIXL use persistent guest registers for temporaries.
+        if (mask42() & Counter42) GetScratchRegisterList()->Remove(x17);
+        if (mask42() & Float42) {
+            GetScratchVRegisterList()->Remove(d31);
+            GetScratchVRegisterList()->Combine(d7);
+        }
+        call_regs.push_back((const WRegister*)&w0);
 		call_regs.push_back((const WRegister*)&w1);
 		call_regs.push_back((const WRegister*)&w2);
 		call_regs.push_back((const WRegister*)&w3);
@@ -268,7 +285,21 @@ public:
 		return *ret_reg;
 	}
 
-	void compileBlock(RuntimeBlockInfo* block, bool force_checks, bool optimise)
+	struct Miss42 {
+        Label slow, resume;
+        u32 pc, write;
+        Miss42(u32 pc, u32 write) : pc(pc), write(write) {}
+    };
+    std::vector<std::unique_ptr<Miss42>> misses42;
+    void scheduler42(u32 pc)
+    {
+        if (counter42) Mov(w1,w17);
+        Mov(w0,pc);
+        GenCall(arm64_intc_sched);
+        Mov(counter42 ? w17 : w1,w0);
+    }
+
+    void compileBlock(RuntimeBlockInfo* block, bool force_checks, bool optimise)
 	{
 		//printf("REC-ARM64 compiling %08x\n", block->addr);
 		jitWriteProtect(codeBuffer, false);
@@ -276,22 +307,27 @@ public:
 		CheckBlock(force_checks, block);
 		
 		// run register allocator
+		regalloc.pinFloat42 = fp42;
 		regalloc.DoAlloc(block, pins40);
 
-		// scheduler
-		Ldr(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
-		Cmp(w1, 0);
-		Label cycles_remaining;
-		B(&cycles_remaining, pl);
-		Mov(w0, block->vaddr);
-		GenCall(arm64_intc_sched);
-		Mov(w1, w0);
-		Bind(&cycles_remaining);
+		// Preserve the sign test before charging the block. The slow
+        // handler can change PC or return with a replenished counter.
+        Label expired42, charge42;
+        const bool cold = mask42() & Cold42;
+        const Register ticks = counter42 ? w17 : w1;
+        if (!counter42) Ldr(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
+        if (cold)
+            Tbnz(ticks,31,&expired42);
+        else {
+            Cmp(ticks,0);
+            B(&charge42,pl);
+            scheduler42(block->vaddr);
+        }
+        Bind(&charge42);
+        Sub(ticks,ticks,block->guest_cycles);
+        if (!counter42) Str(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
 
-		Sub(w1, w1, block->guest_cycles);
-		Str(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
-
-		for (size_t i = 0; i < block->oplist.size(); i++)
+        for (size_t i = 0; i < block->oplist.size(); i++)
 		{
 			shil_opcode& op  = block->oplist[i];
 			regalloc.OpBegin(&op, i);
@@ -970,12 +1006,14 @@ public:
 			*/
 
 			case shop_frswap:
+                if (fp42) saveFr42();
 				Add((pins40 ? x2 : x9), x28, op.rs1.reg_offset());
 				Add((pins40 ? x3 : x10), x28, op.rd.reg_offset());
 				Ld4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand((pins40 ? x2 : x9)));
 				Ld4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand((pins40 ? x3 : x10)));
 				St4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand((pins40 ? x2 : x9)));
 				St4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand((pins40 ? x3 : x10)));
+                if (fp42) loadFr42();
 				break;
 
 			case shop_cvt_f2i_t:
@@ -1009,7 +1047,23 @@ public:
 		block->relink_offset = (u32)GetBuffer()->GetCursorOffset();
 		block->relink_data = 0;
 
-		RelinkBlock(block);
+		const u32 exitSize = RelinkBlock(block);
+        const auto tailStart = GetBuffer()->GetCursorOffset();
+        if (cold) {
+            Bind(&expired42);
+            scheduler42(block->vaddr);
+            B(&charge42);
+        }
+        for (auto& miss : misses42) {
+            Bind(&miss->slow);
+            Mov(w1,miss->write);
+            Mov(w2,miss->pc);
+            GenCallRuntime(mmuDynarecLookup);
+            B(&miss->resume);
+        }
+        auto *rbi = static_cast<DynaRBI *>(block);
+        rbi->exitBytes42 = exitSize;
+        rbi->tailBytes42 = u32(GetBuffer()->GetCursorOffset()-tailStart);
 
 		Finalize();
 		jitWriteProtect(codeBuffer, true);
@@ -1021,14 +1075,25 @@ public:
         Add(target, x28, offset);
     }
 
+    int frIndex42(u32 offset)
+    {
+        const u32 first = offsetof(Sh4Context, fr);
+        return fp42 && offset >= first && offset <= first+48 ? int((offset-first)/4) : -1;
+    }
+    void vectorIn42(int dest,u32 offset)
+    {
+        const int base = frIndex42(offset);
+        if (base >= 0) {
+            for (int i=0;i<4;i++) Fmov(VRegister(dest+i,32),VRegister(16+base+i,32));
+        } else {
+            Ldp(VRegister(dest,32),VRegister(dest+1,32),MemOperand(x28,offset));
+            Ldp(VRegister(dest+2,32),VRegister(dest+3,32),MemOperand(x28,offset+8));
+        }
+    }
     void GenFipr(const VRegister& result, u32 aOffset, u32 bOffset)
     {
-        // Input vectors were written back by the register allocator before
-        // this vector operation. Only caller-scratch FP registers are used.
-        Ldp(s0, s1, MemOperand(x28, aOffset));
-        Ldp(s2, s3, MemOperand(x28, aOffset + 8));
-        Ldp(s4, s5, MemOperand(x28, bOffset));
-        Ldp(s6, s7, MemOperand(x28, bOffset + 8));
+        vectorIn42(0,aOffset);
+        vectorIn42(4,bOffset);
         Fcvt(d0, s0); Fcvt(d1, s1); Fcvt(d2, s2); Fcvt(d3, s3);
         Fcvt(d4, s4); Fcvt(d5, s5); Fcvt(d6, s6); Fcvt(d7, s7);
         // Match the original GCC helper's contraction order, including NaNs.
@@ -1063,9 +1128,17 @@ public:
 
     void GenFtrv(u32 outputOffset, u32 inputOffset, u32 matrixOffset)
     {
-        Ldr(q0, MemOperand(x28, inputOffset));
-        Fcvtl(v16.V2D(), v0.V2S());
-        Fcvtl2(v17.V2D(), v0.V4S());
+        const int in = frIndex42(inputOffset);
+        if (in >= 0) {
+            Zip1(v0.V2S(),VRegister(16+in,64).V2S(),VRegister(17+in,64).V2S());
+            Zip1(v1.V2S(),VRegister(18+in,64).V2S(),VRegister(19+in,64).V2S());
+            Fcvtl(v6.V2D(),v0.V2S());
+            Fcvtl(v7.V2D(),v1.V2S());
+        } else {
+            Ldr(q0, MemOperand(x28, inputOffset));
+            Fcvtl(v6.V2D(),v0.V2S());
+            Fcvtl2(v7.V2D(),v0.V4S());
+        }
         // Match the original helper's first contracted pair, then rows 2/3.
         const int rows[] = {1, 0, 2, 3};
         for (int k = 0; k < 4; ++k) {
@@ -1073,7 +1146,7 @@ public:
             Ldr(q1, MemOperand(x28, matrixOffset + row * 16));
             Fcvtl(v2.V2D(), v1.V2S());
             Fcvtl2(v3.V2D(), v1.V4S());
-            const VRegister& input = row < 2 ? d16 : d17;
+            const VRegister& input = row < 2 ? d6 : d7;
             if (k == 0) {
                 Fmul(v4.V2D(), v2.V2D(), input, row & 1);
                 Fmul(v5.V2D(), v3.V2D(), input, row & 1);
@@ -1093,7 +1166,13 @@ public:
         Bif(v5.V8B(), v7.V8B(), v6.V8B());
 #endif
         // All inputs have been consumed, so output/input aliases are safe.
-        Stp(d4, d5, MemOperand(x28, outputOffset));
+        const int dst = frIndex42(outputOffset);
+        if (dst >= 0) {
+            Fmov(VRegister(16+dst,32),s4);
+            Mov(VRegister(17+dst,32),v4.S(),1);
+            Fmov(VRegister(18+dst,32),s5);
+            Mov(VRegister(19+dst,32),v5.S(),1);
+        } else Stp(d4, d5, MemOperand(x28, outputOffset));
     }
 
 	void canonStart(const shil_opcode *op)
@@ -1493,7 +1572,17 @@ public:
 	}
 
 	// Integer values are 32-bit. Keep Android's platform register X18 untouched.
-	void pinSave40()
+	void saveFr42()
+    {
+        for (int i=0;i<16;i+=2)
+            Stp(VRegister(16+i,32),VRegister(17+i,32),sh4_context_mem_operand(&sh4ctx.fr[i]));
+    }
+    void loadFr42()
+    {
+        for (int i=0;i<16;i+=2)
+            Ldp(VRegister(16+i,32),VRegister(17+i,32),sh4_context_mem_operand(&sh4ctx.fr[i]));
+    }
+    void pinSave40()
 	{
 		for (unsigned i=0;i<16;i+=2)
 		{
@@ -1501,6 +1590,8 @@ public:
 			Stp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
 		}
 		Str(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+        if (counter42) Str(w17,sh4_context_mem_operand(&sh4ctx.cycle_counter));
+        if (fp42) saveFr42();
 	}
 	void pinReload40()
 	{
@@ -1510,6 +1601,8 @@ public:
 			Ldp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
 		}
 		Ldr(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+        if (counter42) Ldr(w17,sh4_context_mem_operand(&sh4ctx.cycle_counter));
+        if (fp42) loadFr42();
 	}
 	void emitPinThunk40()
 	{
@@ -1534,7 +1627,25 @@ public:
 			for (int k=0;k<16;k++)
 			{
 				slow40[rm][k]=GetCursorAddress<DynaCode *>();
-				if (rm) Mov(w0,Register(rm,32));
+				// Single call from the fault site. Retain the address test if
+                // this same instruction later stores to ordinary memory.
+                if (k>=12 && k<16) {
+                    const Register addr(rm,32);
+                    Label other;
+                    Lsr(w2,addr,26);
+                    Cmp(w2,0x38);
+                    B(ne,&other);
+                    And(w2,addr,0x3f);
+                    if (k&1) Str(k>=14?xzr:x1,MemOperand(x28,x2));
+                    else Str(k>=14?wzr:w1,MemOperand(x28,x2));
+                    Ret();
+                    Bind(&other);
+                    if (rm) Mov(w0,addr);
+                    if (k>=14) Mov(w1,wzr);
+                    GenBranch(memoryWriteStub[2+(k&1)]);
+                    continue;
+                }
+                if (rm) Mov(w0,Register(rm,32));
 				if ((k>=8 && k<12) || k>=14) Mov(w1,wzr);
 				if (k==4) Uxtb(w1,w1);
 				if (k==5) Uxth(w1,w1);
@@ -1561,6 +1672,10 @@ public:
 		verify((void *)arm64_intc_sched == codeBuffer.getBase());
 		window40 = !mmu_enabled() && virtmem::trace40Window()!=nullptr;
 		pins40 = window40 && virtmem::trace40Mode()=='R';
+        counter42 = pins40 && (mask42() & Counter42);
+        fp42 = pins40 && (mask42() & Float42);
+        NOTICE_LOG(SH4,"EasyCast CPU mask=%u cycle=%d fr=%d mmu=%d sq=1",
+            mask42(),int(counter42),int(fp42),int(mmu_enabled()));
 		NOTICE_LOG(SH4,"EasyCast ARM64 mode=%c window=%d pins=%d mmu=%d",
 			virtmem::trace40Mode(),int(window40),int(pins40),int(mmu_enabled()));
 		B(&intc_sched);
@@ -1680,8 +1795,24 @@ public:
 		}
 		else
 		{
-			Mov(w0, w29);
-			GenCallRuntime(bm_GetCodeByVAddr);
+			if ((mask42() & Mmu42) && (RAM_SIZE==16_MB || RAM_SIZE==32_MB)) {
+                // P1 and P2 use the current physical entry. No cached code
+                // pointers survive invalidation, ASID changes or a load.
+                Label translate;
+                Lsr(w1,w29,30);
+                Cmp(w1,2);
+                B(ne,&translate);
+                Tbnz(w29,0,&translate);
+                Ldr(w1,sh4_context_mem_operand(&sh4ctx.sr.status));
+                Tbz(w1,30,&translate);
+                Sub(x2,x28,offsetof(Sh4RCB,cntx));
+                Ubfx(w1,w29,1,RAM_SIZE==16_MB ? 23 : 24);
+                Ldr(x0,MemOperand(x2,x1,LSL,3));
+                Br(x0);
+                Bind(&translate);
+            }
+            Mov(w0, w29);
+            GenCallRuntime(bm_GetCodeByVAddr);
 		}
 		Br(x0);
 
@@ -1711,14 +1842,16 @@ public:
 		Str(w0, sh4_context_mem_operand(&sh4ctx.pc));
 		// Add timeslice to cycle counter
 		Add(w1, w1, SH4_TIMESLICE);
-		Str(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
-		Ldr(w0, sh4_context_mem_operand(&sh4ctx.CpuRunning));
+		if (counter42) Mov(w17,w1);
+        else Str(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
+        Ldr(w0, sh4_context_mem_operand(&sh4ctx.CpuRunning));
 		Cbz(w0, &end_mainloop);
 		Mov(x29, lr);				// Save link register in case we return
 		GenCallRuntime(easycast_idle::UpdateSystem);
 		Cbnz(w0, &do_interrupts);
 		Mov(lr, x29);
-		Ldr(w0, sh4_context_mem_operand(&sh4ctx.cycle_counter));
+		if (counter42) Mov(w0,w17);
+        else Ldr(w0, sh4_context_mem_operand(&sh4ctx.cycle_counter));
 		Ret();
 
 		Bind(&do_interrupts);
@@ -1966,7 +2099,17 @@ private:
 
 			Lsr(w1, w0, 12);
 			Ldr(w1, MemOperand(x27, x1, LSL, 2));
-			Cbnz(w1, &inCache);
+			if (mask42() & Mmu42) {
+                const u32 pc = block->vaddr + op.guest_offs - (op.delay_slot ? 2 : 0);
+                auto miss = std::make_unique<Miss42>(pc,write);
+                Cbz(w1,&miss->slow);
+                And(w0,w0,0xfff);
+                Orr(w0,w0,w1);
+                Bind(&miss->resume);
+                misses42.emplace_back(std::move(miss));
+                return;
+            }
+            Cbnz(w1, &inCache);
 			Mov(w1, write);
 			Mov(w2, block->vaddr + op.guest_offs - (op.delay_slot ? 2 : 0));	// pc
 			GenCallRuntime(mmuDynarecLookup);
@@ -2748,6 +2891,10 @@ u32 DynaRBI::Relink()
 	Arm64Assembler *compiler = new Arm64Assembler(sh4ctx, codeBuffer, (u8 *)this->code + this->relink_offset);
 
 	u32 code_size = compiler->RelinkBlock(this);
+    if (tailBytes42) {
+        verify(code_size <= exitBytes42);
+        code_size = exitBytes42 + tailBytes42;
+    }
 	compiler->Finalize(true);
 	delete compiler;
 	jitWriteProtect(codeBuffer, true);

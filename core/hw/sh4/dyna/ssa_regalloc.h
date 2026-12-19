@@ -41,6 +41,10 @@ public:
 		return r==reg_sr_T ? 7 : -1;
 	}
 	bool pin40 = false;
+    bool pinFloat42 = false;
+    bool fixedFloat42(Sh4RegType r) const {
+        return Pin40 && pinFloat42 && r >= reg_fr_0 && r <= reg_fr_15;
+    }
 	bool fixedReg40(Sh4RegType r) const { return Pin40 && pin40 && fixed40(r)>=0; }
 	RegAlloc() = default;
 	virtual ~RegAlloc() = default;
@@ -310,13 +314,15 @@ private:
 	}
 
 	nregf_t mapf(Sh4RegType reg)
-	{
+    {
+        if (fixedFloat42(reg)) return (nregf_t)(16+int(reg)-int(reg_fr_0));
 		verify(reg_alloced.count(reg));
 		return (nregf_t)reg_alloced[reg].host_reg;
 	}
 
 	bool IsAllocf(Sh4RegType reg)
-	{
+    {
+        if (fixedFloat42(reg)) return true;
 		if (!IsFloat(reg))
 			return false;
 		return reg_alloced.find(reg) != reg_alloced.end();
@@ -411,7 +417,7 @@ private:
 		for (u32 i = 0; i < param.count(); i++)
 		{
 			Sh4RegType sh4reg = (Sh4RegType)(param._reg + i);
-			if (fixedReg40(sh4reg)) continue;
+			if (fixedReg40(sh4reg) || fixedFloat42(sh4reg)) continue;
 			auto it = reg_alloced.find(sh4reg);
 			if (it == reg_alloced.end())
 			{
@@ -490,7 +496,7 @@ private:
 		for (u32 i = 0; i < param.count(); i++)
 		{
 			Sh4RegType sh4reg = (Sh4RegType)(param._reg + i);
-			if (fixedReg40(sh4reg)) continue;
+			if (fixedReg40(sh4reg) || fixedFloat42(sh4reg)) continue;
 			auto it = reg_alloced.find(sh4reg);
 			if (it == reg_alloced.end())
 			{
