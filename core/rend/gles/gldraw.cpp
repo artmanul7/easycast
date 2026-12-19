@@ -165,6 +165,12 @@ void SetGPState(const PolyParam* gp,u32 cflip=0)
 								  ShaderUniforms.dithering);
 	
 	glcache.UseProgram(CurrentShader->program);
+	if (CurrentShader->uniformGeneration != glesUniformGeneration)
+	{
+		ShaderUniforms.Set(CurrentShader);
+		resetN2UniformCache(CurrentShader);
+		CurrentShader->uniformGeneration = glesUniformGeneration;
+	}
 	if (CurrentShader->trilinear_alpha != -1)
 		glUniform1f(CurrentShader->trilinear_alpha, trilinear_alpha);
 	if (gpuPalette != 0)
@@ -237,14 +243,13 @@ void SetGPState(const PolyParam* gp,u32 cflip=0)
 		{
 			if (config::AnisotropicFiltering > 1 && !nearest_filter)
 			{
-				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY,
-						std::min<float>(config::AnisotropicFiltering, gl.max_anisotropy));
+				glcache.TexAnisotropy(std::min<float>(config::AnisotropicFiltering, gl.max_anisotropy));
 				// Set the recommended minification filter for best results
 				if (mipmapped && Type != ListType_Punch_Through)
 					glcache.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 			}
 			else
-				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, 1.f);
+				glcache.TexAnisotropy(1.f);
 		}
 	}
 
