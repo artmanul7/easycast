@@ -24,6 +24,11 @@
 #include "cfg/option.h"
 #include "easycast_oit.h"
 
+namespace {
+enum Trial42 : unsigned { Counter42=1, Cold42=2, Float42=4, Depth42=16, Mmu42=32 };
+constexpr unsigned mask42() { return 55u; }
+}
+
 extern const char *FragmentShaderCommon;
 
 static const char OITVertexShaderSource[] = R"(
@@ -500,6 +505,10 @@ int fillAndSortFragmentArray(ivec2 coords)
         bool covered=false;
         float cutDepth=0.0;
         uint cutIndex=0u;
+#if EASYCAST_TAIL42 == 1
+        float lastDepth=0.0;
+        uint lastIndex=0u;
+#endif
         for (int seen=0; node!=EOL && seen<MAX_PIXELS_PER_FRAGMENT; ++seen)
         {
             uint here=node;
@@ -511,6 +520,20 @@ int fillAndSortFragmentArray(ivec2 coords)
             if (covered && (p.depth<cutDepth || (p.depth==cutDepth && index<cutIndex))) continue;
             int lo=0;
             int hi=kept;
+#if EASYCAST_TAIL42 == 1
+            if (kept==0 || p.depth>lastDepth || (p.depth==lastDepth && index>=lastIndex)) {
+                lastDepth=p.depth;
+                lastIndex=index;
+                if (alpha==255u) {
+                    covered=true;
+                    cutDepth=p.depth;
+                    cutIndex=index;
+                    kept=0;
+                }
+                pixel_list[kept++]=here;
+                continue;
+            }
+#endif
             while (lo<hi)
             {
                 int m=(lo+hi)/2;
@@ -1017,6 +1040,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FinalShaderParams& 
 		.addConstant("EASYCAST_OIT_SEL", easycast_oit::sel() ? 1 : 0)
         .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 0) || easycast_oit::trimEnabled() ? 1 : 0)
         .addConstant("EASYCAST_DIRECT", easycast_oit::directEnabled() ? 1 : 0)
+        .addConstant("EASYCAST_TAIL42", (mask42() & Depth42) ? 1 : 0)
         .addConstant("EASYCAST_VISIBLE", easycast_oit::trimEnabled() ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() ? "readonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
