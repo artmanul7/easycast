@@ -22,6 +22,7 @@ inline int envInt(const char *n, int def)
 	const char *e = std::getenv(n);
 	return e != nullptr && *e ? std::atoi(e) : def;
 }
+inline bool trimEnabled() { static const bool v = envInt("EASYCAST_OIT_TRIM", 1) == 1; return v; }
 inline int mode() { static const int v = envInt("EASYCAST_OIT_X", 0); return v; }
 // EASYCAST_OIT_NC=1: fragment buffer without "coherent" (append pass writeonly, final pass readonly; the subpass
 //   dependency already makes the writes visible) -> reads may use the GPU caches

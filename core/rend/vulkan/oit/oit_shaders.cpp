@@ -471,7 +471,58 @@ int fillAndSortFragmentArray(ivec2 coords)
 	}
 	return count;
 #else
-	// Load fragments into a local memory array for sorting
+	#if EASYCAST_VISIBLE == 1
+    // Single accumulation buffer and SRC_ALPHA/INV_SRC_ALPHA for every draw.
+    // Preserve the original limit on visited nodes, even if a node is discarded.
+    uint node=abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
+    if (node==EOL) return 0;
+    if ((TrPolyParam.tr_poly_params[0].tsp_isp_pcw & 2) != 0)
+    {
+        int kept=0;
+        bool covered=false;
+        float cutDepth=0.0;
+        uint cutIndex=0u;
+        for (int seen=0; node!=EOL && seen<MAX_PIXELS_PER_FRAGMENT; ++seen)
+        {
+            uint here=node;
+            Pixel p=PixelBuffer.pixels[here];
+            node=p.next;
+            uint alpha=p.color & 255u;
+            if (alpha==0u) continue;
+            uint index=getPolyIndex(p);
+            if (covered && (p.depth<cutDepth || (p.depth==cutDepth && index<cutIndex))) continue;
+            int lo=0;
+            int hi=kept;
+            while (lo<hi)
+            {
+                int m=(lo+hi)/2;
+                Pixel q=PixelBuffer.pixels[pixel_list[m]];
+                if (q.depth>p.depth || (q.depth==p.depth && getPolyIndex(q)>index))
+                    hi=m;
+                else
+                    lo=m+1;
+            }
+            if (alpha==255u) {
+                covered=true;
+                cutDepth=p.depth;
+                cutIndex=index;
+            }
+            if (alpha==255u && lo>0) {
+                // Remove only the prefix preceding this new opaque layer.
+                if (lo>1)
+                    for (int j=lo;j<kept;++j) pixel_list[j-lo+1]=pixel_list[j];
+                kept-=lo;
+                lo=0;
+            } else {
+                for (int j=kept;j>lo;--j)pixel_list[j]=pixel_list[j-1];
+            }
+            pixel_list[lo]=here;
+            ++kept;
+        }
+        return kept;
+    }
+#endif
+    // Load fragments into a local memory array for sorting
 	uint idx = abufferPointer.pointers[coords.x + coords.y * uniformBuffer.viewportWidth];
 	if (idx == EOL)
 		return 0;
@@ -925,7 +976,8 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FinalShaderParams& 
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
 		.addConstant("EASYCAST_OIT_LOCAL", easycast_oit::local() ? 1 : 0)
 		.addConstant("EASYCAST_OIT_SEL", easycast_oit::sel() ? 1 : 0)
-        .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 1) ? 1 : 0)
+        .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 0) || easycast_oit::trimEnabled() ? 1 : 0)
+        .addConstant("EASYCAST_VISIBLE", easycast_oit::trimEnabled() ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() ? "readonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(OITShaderHeader)

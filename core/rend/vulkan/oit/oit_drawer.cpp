@@ -270,13 +270,20 @@ void OITDrawer::UploadMainBuffer(const OITDescriptorSets::VertexShaderUniforms& 
 		trPolyParams.push_back(0);	// makes the validation layers happy
 	else
 	{
-		const PolyParam *pp_end = &rendContext->global_param_tr.back() + 1;
+		bool plainAlpha = easycast_oit::trimEnabled() && !rendContext->isRTT && !settings.platform.isNaomi2();
+        const PolyParam *pp_end = &rendContext->global_param_tr.back() + 1;
 		const PolyParam *pp = &rendContext->global_param_tr[0];
 		for (int i = 0; pp != pp_end; i += 2, pp++)
 		{
 			trPolyParams[i] = (pp->tsp.full & 0xffff00c0) | ((pp->isp.full >> 16) & 0xe400) | ((pp->pcw.full >> 7) & 1);
 			trPolyParams[i + 1] = pp->tsp1.full;
+            if (plainAlpha && pp->count > 2 && ((pp->tsp.full >> 24) != 0x94u ||
+                pp->tsp1.full != 0xffffffffu || pp->tcw1.full != 0xffffffffu || pp->isNaomi2()))
+                plainAlpha = false;
 		}
+        // Bit 1 is unused by EasyCast's packed header. Never touch guest parameters.
+        if (plainAlpha)
+            trPolyParams[0] |= 2u;
 	}
 	offsets.polyParamsSize = trPolyParams.size() * 4;
 	offsets.polyParamsOffset = packer.addStorage(trPolyParams.data(), offsets.polyParamsSize);
