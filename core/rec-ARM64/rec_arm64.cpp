@@ -1306,7 +1306,13 @@ public:
 				// if (*jdyn == 0)
 				//   next_pc = branch_pc_value;
 
-				if (block->has_jcond)
+				static const bool easycastJcondReg = [] {
+					const char *e = getenv("EASYCAST_JCOND_REG");
+					return !(e != nullptr && e[0] == 48);	// 0.2.7: on (user decision 14.11), EASYCAST_JCOND_REG=0 off
+				}();
+				if (block->has_jcond && easycastJcondReg)
+					Mov(w11, w29);	// EasyCast 0.2.7: shop_jcond left the condition in w29
+				else if (block->has_jcond)
 					Ldr(w11, sh4_context_mem_operand(&sh4ctx.jdyn));
 				else
 					Ldr(w11, sh4_context_mem_operand(&sh4ctx.sr.T));
@@ -1386,15 +1392,17 @@ public:
 			{
 				ptrdiff_t start = GetBuffer()->GetCursorOffset();
 				// TODO Call no_update instead (and check CpuRunning less frequently?)
-				Sub(x2, x28, offsetof(Sh4RCB, cntx));	// 3 ops
+				GenDispatchBase();
 				if (RAM_SIZE == 32_MB)
 					Ubfx(w1, w29, 1, 24);
 				else
 					Ubfx(w1, w29, 1, 23);
 				Ldr(x15, MemOperand(x2, x1, LSL, 3));	// Get block entry point
 				Br(x15);
-				// sadly no any easy way to check this at compile time
-				verify(GetBuffer()->GetCursorOffset() - start == 6 * 4);
+                // Keep the relink slot layout; padding follows the branch.
+                while (GetBuffer()->GetCursorOffset() - start < 6 * 4)
+                    Nop();
+                verify(GetBuffer()->GetCursorOffset() - start == 6 * 4);
 			}
 			else
 			{
@@ -2546,6 +2554,15 @@ void Arm64RegAlloc::Writeback(u32 reg, eReg nreg)
 {
 	assembler->Str(Register(nreg, 32), assembler->sh4_context_mem_operand((Sh4RegType)reg));
 }
+bool Arm64RegAlloc::WritebackPair(u32 reg1, eReg host1, u32 reg2, eReg host2)
+{
+    u32 first = getRegOffset((Sh4RegType)reg1);
+    u32 second = getRegOffset((Sh4RegType)reg2);
+    if (second != first + 4 || first > 252 || (first & 3) != 0) return false;
+    assembler->Stp(Register(host1, 32), Register(host2, 32), MemOperand(x28, first));
+    return true;
+}
+
 void Arm64RegAlloc::Preload_FPU(u32 reg, eFReg nreg)
 {
 	assembler->Ldr(VRegister(nreg, 32), assembler->sh4_context_mem_operand((Sh4RegType)reg));
