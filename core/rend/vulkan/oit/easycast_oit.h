@@ -19,8 +19,13 @@ namespace easycast_oit {
 
 inline int envInt(const char *n, int def)
 {
+#ifdef EASYCAST_BENCH_TOOLS
 	const char *e = std::getenv(n);
 	return e != nullptr && *e ? std::atoi(e) : def;
+#else
+	return def;
+#endif
+
 }
 inline bool slotEnabled() { static const bool v = envInt("EASYCAST_OIT_SLOT", 1) == 1; return v; }
 inline bool directEnabled() { static const bool v = slotEnabled() || envInt("EASYCAST_OIT_DIRECT", 0) == 1; return v; }
