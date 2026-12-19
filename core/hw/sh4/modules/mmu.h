@@ -34,6 +34,23 @@ struct TLB_Entry
 	CCN_PTEA_type Assistance;
 };
 
+#if HOST_CPU == CPU_ARM64
+// The JIT reads this layout. A generation change invalidates every saved
+// mapping. Never store compiled code pointers or mutable UTLB slots here.
+struct alignas(16) MmuPageMapping {
+    const TLB_Entry *entry;
+    u32 mask;
+    u32 base;
+    u32 pageTag=0xffffffffu;
+    u32 pageDelta=0;
+    u32 generation=~0u;
+};
+extern MmuPageMapping currentMmuPage;
+extern MmuPageMapping instructionPages[256];
+extern bool useSqPageCache;
+u32 *mmuTableGenerationPtr();
+#endif
+
 extern TLB_Entry UTLB[64];
 extern TLB_Entry ITLB[4];
 extern bool mmuOn;
