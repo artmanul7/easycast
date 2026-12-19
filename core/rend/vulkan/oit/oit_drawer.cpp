@@ -769,6 +769,7 @@ vk::CommandBuffer OITScreenDrawer::NewFrame()
 		NewImage();
 		currentCommandBuffer = commandPool->Allocate(true);
 		currentCommandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+		easycast_gpu::begin(currentCommandBuffer, GetContext()->GetDevice(), GetContext()->GetPhysicalDevice(), GetContext()->GetGraphicsQueueFamilyIndex());
 	}
 	matrices.CalcMatrices(rendContext, viewport.extent.width, viewport.extent.height);
 

@@ -702,6 +702,7 @@ vk::CommandBuffer ScreenDrawer::BeginRenderPass()
 		frameRendered = false;
 		vk::CommandBuffer commandBuffer = commandPool->Allocate(true);
 		commandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+		easycast_gpu::begin(commandBuffer, GetContext()->GetDevice(), GetContext()->GetPhysicalDevice(), GetContext()->GetGraphicsQueueFamilyIndex());
 
 		if (transitionNeeded[GetCurrentImage()])
 		{
@@ -740,6 +741,7 @@ void ScreenDrawer::EndRenderPass()
 	}
 	else
 	{
+		easycast_gpu::end(currentCommandBuffer);
 		currentCommandBuffer.end();
 		commandPool->EndFrame();
 		aspectRatio = getOutputFramebufferAspectRatio();
