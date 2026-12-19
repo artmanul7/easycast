@@ -19,6 +19,9 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "drawer.h"
+#include "gpu_timer.h"
+
+static vk::Pipeline easycastLastPipeline;	// EasyCast: bound last in this draw list
 #include "hw/pvr/pvr_mem.h"
 #include "rend/sorter.h"
 
@@ -161,7 +164,11 @@ void Drawer::DrawPoly(const vk::CommandBuffer& cmdBuffer, u32 listType, bool sor
 	}
 
 	vk::Pipeline pipeline = pipelineManager->GetPipeline(listType, sortTriangles, poly, gpuPalette, dithering);
-	cmdBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+	if (pipeline != easycastLastPipeline)
+	{
+		cmdBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+		easycastLastPipeline = pipeline;
+	}
 	if (poly.pcw.Texture || poly.isNaomi2())
 	{
 		vk::DeviceSize offset = 0;
@@ -197,6 +204,8 @@ void Drawer::DrawSorted(const vk::CommandBuffer& cmdBuffer, const std::vector<So
 
 	static const float scopeColor[4] = { 0.25f, 0.50f, 0.50f, 1.0f };
 	CommandBufferDebugScope _(cmdBuffer, "DrawSorted", scopeColor);
+	easycastLastPipeline = vk::Pipeline();
+	descriptorSets.easycastResetBound();
 
 	for (u32 idx = first; idx < last; idx++)
 		DrawPoly(cmdBuffer, ListType_Translucent, true, rendContext->global_param_tr[polys[idx].polyIndex], polys[idx].first, polys[idx].count);
@@ -225,6 +234,8 @@ void Drawer::DrawList(const vk::CommandBuffer& cmdBuffer, u32 listType, bool sor
 
 	static const float scopeColor[4] = { 0.50f, 0.25f, 0.50f, 1.0f };
 	CommandBufferDebugScope _(cmdBuffer, "DrawList", scopeColor);
+	easycastLastPipeline = vk::Pipeline();
+	descriptorSets.easycastResetBound();
 
 	const PolyParam *pp_end = polys.data() + last;
 	for (const PolyParam *pp = &polys[first]; pp != pp_end; pp++)
