@@ -97,7 +97,8 @@ void BaseVulkanRenderer::Process(TA_context* ctx)
 		resetTextureCache = false;
 	}
 
-	texCommandPool.BeginFrame();
+	// Recycle allocations after the frame fence. Term() destroys the pools.
+	texCommandPool.BeginFrame({});
 	textureCache.SetCurrentIndex(texCommandPool.GetIndex());
 	textureCache.Cleanup();
 
