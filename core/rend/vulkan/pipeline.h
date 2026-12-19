@@ -21,6 +21,7 @@
 #pragma once
 #include "vulkan.h"
 #include "easycast_desc.h"
+#include "easycast_pipes.h"
 #include "shaders.h"
 #include "texture.h"
 #include "utils.h"
@@ -259,6 +260,15 @@ public:
 		if (pipeline != pipelines.end())
 			return pipeline->second.get();
 
+		easycast_pipes::preload(0, this, [&](const easycast_pipes::Rec &r, const PolyParam &p) {
+			if (pipelines.count(hash(r.listType, r.sort, &p, r.gpuPalette, r.dithering)))
+				return false;
+			CreatePipeline(r.listType, r.sort, p, r.gpuPalette, r.dithering);
+			return true;
+		});
+		if (pipelines.count(pipehash))
+			return *pipelines[pipehash];
+		easycast_pipes::record(0, easycast_pipes::fromPoly(listType, sortTriangles, 0, gpuPalette, dithering, pp), pp.isNaomi2());
 		CreatePipeline(listType, sortTriangles, pp, gpuPalette, dithering);
 
 		return *pipelines[pipehash];

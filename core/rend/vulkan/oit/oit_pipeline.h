@@ -21,6 +21,7 @@
 #pragma once
 #include "../vulkan.h"
 #include "../easycast_desc.h"
+#include "../easycast_pipes.h"
 #include "oit_shaders.h"
 #include "oit_renderpass.h"
 #include "oit_buffer.h"
@@ -386,6 +387,15 @@ public:
 		if (pipeline != pipelines.end())
 			return pipeline->second.get();
 
+		easycast_pipes::preload(1, this, [&](const easycast_pipes::Rec &r, const PolyParam &p) {
+			if (pipelines.count(hash(r.listType, r.sort, &p, (Pass)r.pass, r.gpuPalette, useBDA)))
+				return false;
+			CreatePipeline(r.listType, r.sort, p, (Pass)r.pass, r.gpuPalette, useBDA);
+			return true;
+		});
+		if (pipelines.count(pipehash))
+			return *pipelines[pipehash];
+		easycast_pipes::record(1, easycast_pipes::fromPoly(listType, autosort, (u32)pass, gpuPalette, 0, pp), pp.isNaomi2());
 		CreatePipeline(listType, autosort, pp, pass, gpuPalette, useBDA);
 
 		return *pipelines[pipehash];
