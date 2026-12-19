@@ -1,5 +1,6 @@
 #pragma once
 #include "types.h"
+#include <mutex>
 #include <vector>
 
 #include "emulator.h"
@@ -119,7 +120,8 @@ struct Disc
 	DiscType type = CdRom;
 	std::string catalog;
 
-	u32 ReadSectors(u32 FAD, u32 count, u8 *dst, u32 fmt, bool stopOnMiss = false, LoadProgress *progress = nullptr);
+	u32 ReadSectors(u32 FAD, u32 count, u8 *dst, u32 fmt, bool stopOnMiss = false, LoadProgress *progress = nullptr,
+			u8 *subq = nullptr, bool *miss = nullptr);
 
 	virtual ~Disc() 
 	{
@@ -208,6 +210,8 @@ struct Disc
 	}
 
 private:
+	// Track readers share mutable state, including the CHD decompression buffer and file positions.
+	std::mutex readMutex;
 	bool readSector(u32 FAD, u8 *dst, SectorFormat *sector_type, u8 *subcode, SubcodeFormat *subcode_type);
 };
 
