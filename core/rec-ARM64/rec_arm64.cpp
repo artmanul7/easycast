@@ -65,6 +65,10 @@ static void (*handleException)();
 
 struct DynaCode;
 
+static bool window40, pins40;
+static DynaCode *pinThunk40;
+// One shared recovery stub per address register, width and operation.
+static DynaCode *slow40[32][16];
 static DynaCode *arm64_intc_sched;
 static DynaCode *arm64_no_update;
 static DynaCode *blockCheckFail;
@@ -233,8 +237,8 @@ public:
 			else
 			{
 				Ldr(*ret_reg, sh4_context_mem_operand(op.rs1._reg));
-				Ldr(w8, sh4_context_mem_operand(op.rs3._reg));
-				Add(*ret_reg, *ret_reg, w8);
+				Ldr((pins40 ? w3 : w8), sh4_context_mem_operand(op.rs3._reg));
+				Add(*ret_reg, *ret_reg, (pins40 ? w3 : w8));
 			}
 		}
 		else if (!op.rs3.is_null())
@@ -272,7 +276,7 @@ public:
 		CheckBlock(force_checks, block);
 		
 		// run register allocator
-		regalloc.DoAlloc(block);
+		regalloc.DoAlloc(block, pins40);
 
 		// scheduler
 		Ldr(w1, sh4_context_mem_operand(&sh4ctx.cycle_counter));
@@ -297,8 +301,8 @@ public:
 			case shop_ifb:	// Interpreter fallback
 				if (op.rs1._imm)	// if NeedPC()
 				{
-					Mov(w10, op.rs2._imm);
-					Str(w10, sh4_context_mem_operand(&sh4ctx.pc));
+					Mov((pins40 ? w2 : w10), op.rs2._imm);
+					Str((pins40 ? w2 : w10), sh4_context_mem_operand(&sh4ctx.pc));
 				}
 
 				Mov(x0, x28);
@@ -364,8 +368,8 @@ public:
 					if (!regalloc.IsAllocf(op.rd))
 					{
 						verify(!regalloc.IsAllocf(op.rs1));
-						shil_param_to_host_reg(op.rs1, x15);
-						host_reg_to_shil_param(op.rd, x15);
+						shil_param_to_host_reg(op.rs1, (pins40 ? x2 : x15));
+						host_reg_to_shil_param(op.rd, (pins40 ? x2 : x15));
 					}
 					else
 					{
@@ -410,9 +414,9 @@ public:
 				{
 					const Register rs1 = regalloc.MapRegister(op.rs1);
 					const Register rd = regalloc.MapRegister(op.rd);
-					Mov(w9, Operand(rs1, LSR, 16));
+					Mov((pins40 ? w3 : w9), Operand(rs1, LSR, 16));
 					Rev16(rd, rs1);
-					Bfi(rd, w9, 16, 16);
+					Bfi(rd, (pins40 ? w3 : w9), 16, 16);
 				}
 				break;
 
@@ -721,9 +725,9 @@ public:
 					{
 						reg2 = regalloc.MapRegister(op.rs2);
 					}
-					Uxth(w10, regalloc.MapRegister(op.rs1));
-					Uxth(w11, reg2);
-					Mul(regalloc.MapRegister(op.rd), w10, w11);
+					Uxth((pins40 ? w2 : w10), regalloc.MapRegister(op.rs1));
+					Uxth((pins40 ? w3 : w11), reg2);
+					Mul(regalloc.MapRegister(op.rd), (pins40 ? w2 : w10), (pins40 ? w3 : w11));
 				}
 				break;
 			case shop_mul_s16:
@@ -738,9 +742,9 @@ public:
 					{
 						reg2 = regalloc.MapRegister(op.rs2);
 					}
-					Sxth(w10, regalloc.MapRegister(op.rs1));
-					Sxth(w11, reg2);
-					Mul(regalloc.MapRegister(op.rd), w10, w11);
+					Sxth((pins40 ? w2 : w10), regalloc.MapRegister(op.rs1));
+					Sxth((pins40 ? w3 : w11), reg2);
+					Mul(regalloc.MapRegister(op.rd), (pins40 ? w2 : w10), (pins40 ? w3 : w11));
 				}
 				break;
 			case shop_mul_i32:
@@ -809,8 +813,13 @@ public:
 					}
 					else
 					{
-						Ldr(x9, sh4_context_mem_operand(&sh4ctx.doSqWrite));
-						Blr(x9);
+						if (pins40) {
+							Ldr(x16, sh4_context_mem_operand(&sh4ctx.doSqWrite));
+							GenCall(pinThunk40);
+						} else {
+							Ldr(x9, sh4_context_mem_operand(&sh4ctx.doSqWrite));
+							Blr(x9);
+						}
 					}
 					Bind(&not_sqw);
 				}
@@ -929,12 +938,12 @@ public:
 
 			/* fall back to the canonical implementations for better precision
 			case shop_fipr:
-				Add(x9, x28, op.rs1.reg_offset());
-				Ld1(v0.V4S(), MemOperand(x9));
+				Add((pins40 ? x2 : x9), x28, op.rs1.reg_offset());
+				Ld1(v0.V4S(), MemOperand((pins40 ? x2 : x9)));
 				if (op.rs1._reg != op.rs2._reg)
 				{
-					Add(x9, x28, op.rs2.reg_offset());
-					Ld1(v1.V4S(), MemOperand(x9));
+					Add((pins40 ? x2 : x9), x28, op.rs2.reg_offset());
+					Ld1(v1.V4S(), MemOperand((pins40 ? x2 : x9)));
 					Fmul(v0.V4S(), v0.V4S(), v1.V4S());
 				}
 				else
@@ -944,29 +953,29 @@ public:
 				break;
 
 			case shop_ftrv:
-				Add(x9, x28, op.rs1.reg_offset());
-				Ld1(v0.V4S(), MemOperand(x9));
-				Add(x9, x28, op.rs2.reg_offset());
-				Ld1(v1.V4S(), MemOperand(x9, 16, PostIndex));
-				Ld1(v2.V4S(), MemOperand(x9, 16, PostIndex));
-				Ld1(v3.V4S(), MemOperand(x9, 16, PostIndex));
-				Ld1(v4.V4S(), MemOperand(x9, 16, PostIndex));
+				Add((pins40 ? x2 : x9), x28, op.rs1.reg_offset());
+				Ld1(v0.V4S(), MemOperand((pins40 ? x2 : x9)));
+				Add((pins40 ? x2 : x9), x28, op.rs2.reg_offset());
+				Ld1(v1.V4S(), MemOperand((pins40 ? x2 : x9), 16, PostIndex));
+				Ld1(v2.V4S(), MemOperand((pins40 ? x2 : x9), 16, PostIndex));
+				Ld1(v3.V4S(), MemOperand((pins40 ? x2 : x9), 16, PostIndex));
+				Ld1(v4.V4S(), MemOperand((pins40 ? x2 : x9), 16, PostIndex));
 				Fmul(v5.V4S(), v1.V4S(), s0, 0);
 				Fmla(v5.V4S(), v2.V4S(), s0, 1);
 				Fmla(v5.V4S(), v3.V4S(), s0, 2);
 				Fmla(v5.V4S(), v4.V4S(), s0, 3);
-				Add(x9, x28, op.rd.reg_offset());
-				St1(v5.V4S(), MemOperand(x9));
+				Add((pins40 ? x2 : x9), x28, op.rd.reg_offset());
+				St1(v5.V4S(), MemOperand((pins40 ? x2 : x9)));
 				break;
 			*/
 
 			case shop_frswap:
-				Add(x9, x28, op.rs1.reg_offset());
-				Add(x10, x28, op.rd.reg_offset());
-				Ld4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand(x9));
-				Ld4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand(x10));
-				St4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand(x9));
-				St4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand(x10));
+				Add((pins40 ? x2 : x9), x28, op.rs1.reg_offset());
+				Add((pins40 ? x3 : x10), x28, op.rd.reg_offset());
+				Ld4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand((pins40 ? x2 : x9)));
+				Ld4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand((pins40 ? x3 : x10)));
+				St4(v4.V2D(), v5.V2D(), v6.V2D(), v7.V2D(), MemOperand((pins40 ? x2 : x9)));
+				St4(v0.V2D(), v1.V2D(), v2.V2D(), v3.V2D(), MemOperand((pins40 ? x3 : x10)));
 				break;
 
 			case shop_cvt_f2i_t:
@@ -1044,7 +1053,7 @@ public:
     {
         // In non-MMU execution x27 already points just past the context.
         constexpr uint64_t delta = offsetof(Sh4RCB, cntx) + sizeof(Sh4Context);
-        if ((delta & 0xffff) == 0 && delta <= 0xffff0000ULL) {
+        if (!window40 && (delta & 0xffff) == 0 && delta <= 0xffff0000ULL) {
             Mov(w2, delta);
             Sub(x2, x27, x2);
         } else {
@@ -1113,8 +1122,8 @@ public:
 			break;
 
 		case CPT_u64rvH:
-			Lsr(x10, x0, 32);
-			host_reg_to_shil_param(*prm, w10);
+			Lsr((pins40 ? x2 : x10), x0, 32);
+			host_reg_to_shil_param(*prm, (pins40 ? w2 : w10));
 			break;
 
 		case CPT_f32rv:
@@ -1168,6 +1177,7 @@ public:
 				break;
 			}
 		}
+		verify(!pins40 || regused<=4);
 		GenCallRuntime((void (*)())function);
 		for (const CC_PS& ccParam : CC_pars)
 		{
@@ -1314,13 +1324,15 @@ public:
 					return !(e != nullptr && e[0] == 48);	// 0.2.7: on (user decision 14.11), EASYCAST_JCOND_REG=0 off
 				}();
 				if (block->has_jcond && easycastJcondReg)
-					Mov(w11, w29);	// EasyCast 0.2.7: shop_jcond left the condition in w29
+					Mov((pins40 ? w3 : w11), w29);	// EasyCast 0.2.7: shop_jcond left the condition in w29
 				else if (block->has_jcond)
-					Ldr(w11, sh4_context_mem_operand(&sh4ctx.jdyn));
+					Ldr((pins40 ? w3 : w11), sh4_context_mem_operand(&sh4ctx.jdyn));
+				else if (pins40)
+					Mov((pins40 ? w3 : w11), w7);
 				else
-					Ldr(w11, sh4_context_mem_operand(&sh4ctx.sr.T));
+					Ldr((pins40 ? w3 : w11), sh4_context_mem_operand(&sh4ctx.sr.T));
 
-				Cmp(w11, block->BlockType & 1);
+				Cmp((pins40 ? w3 : w11), block->BlockType & 1);
 
 				Label branch_not_taken;
 
@@ -1400,8 +1412,8 @@ public:
 					Ubfx(w1, w29, 1, 24);
 				else
 					Ubfx(w1, w29, 1, 23);
-				Ldr(x15, MemOperand(x2, x1, LSL, 3));	// Get block entry point
-				Br(x15);
+				Ldr((pins40 ? x3 : x15), MemOperand(x2, x1, LSL, 3));	// Get block entry point
+				Br((pins40 ? x3 : x15));
                 // Keep the relink slot layout; padding follows the branch.
                 while (GetBuffer()->GetCursorOffset() - start < 6 * 4)
                     Nop();
@@ -1480,6 +1492,64 @@ public:
 #endif
 	}
 
+	// Integer values are 32-bit. Keep Android's platform register X18 untouched.
+	void pinSave40()
+	{
+		for (unsigned i=0;i<16;i+=2)
+		{
+			const int h = i < 8 ? 19+i : i;
+			Stp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
+		}
+		Str(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+	}
+	void pinReload40()
+	{
+		for (unsigned i=0;i<16;i+=2)
+		{
+			const int h = i < 8 ? 19+i : i;
+			Ldp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
+		}
+		Ldr(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+	}
+	void emitPinThunk40()
+	{
+		pinThunk40=GetCursorAddress<DynaCode *>();
+		Stp(x4,x5,MemOperand(sp,-48,PreIndex));
+		Str(x16,MemOperand(sp,32));
+		Stp(x6,lr,MemOperand(sp,16));
+		pinSave40();
+		Ldr(x16,MemOperand(sp,32));
+		Blr(x16);
+		pinReload40();
+		Ldp(x6,lr,MemOperand(sp,16));
+		Ldp(x4,x5,MemOperand(sp,48,PostIndex));
+		Ret();
+	}
+	void emitWindowStubs40(DynaCode *sq32, DynaCode *sq64)
+	{
+		// 0-3 read, 4-7 write, 8-11 write zero, 12-15 store queue.
+		for (int rm=0;rm<=26;rm++)
+		{
+			if (rm!=0 && (rm<4 || (rm>=16 && rm<=18))) continue;
+			for (int k=0;k<16;k++)
+			{
+				slow40[rm][k]=GetCursorAddress<DynaCode *>();
+				if (rm) Mov(w0,Register(rm,32));
+				if ((k>=8 && k<12) || k>=14) Mov(w1,wzr);
+				if (k==4) Uxtb(w1,w1);
+				if (k==5) Uxth(w1,w1);
+				if (k>=12) GenBranch((k&1)?sq64:sq32);
+				else if (k>=4) GenBranch(memoryWriteStub[k&3]);
+				else GenBranch(memoryReadStub[k]);
+			}
+		}
+	}
+	void redirect40(unsigned rm, unsigned k)
+	{
+		verify(rm<32 && k<16 && slow40[rm][k]!=nullptr);
+		GenCall(slow40[rm][k]);
+	}
+
 	void GenMainloop()
 	{
 		Label no_update;
@@ -1489,11 +1559,22 @@ public:
 		// int arm64_intc_sched(u32 pc, int cycle_counter)
 		arm64_intc_sched = GetCursorAddress<DynaCode *>();
 		verify((void *)arm64_intc_sched == codeBuffer.getBase());
+		window40 = !mmu_enabled() && virtmem::trace40Window()!=nullptr;
+		pins40 = window40 && virtmem::trace40Mode()=='R';
+		NOTICE_LOG(SH4,"EasyCast ARM64 mode=%c window=%d pins=%d mmu=%d",
+			virtmem::trace40Mode(),int(window40),int(pins40),int(mmu_enabled()));
 		B(&intc_sched);
 
 		// Not yet compiled block stub
 		// WARNING: this function must be at a fixed address, or transitioning to mmu will fail (switch)
 		rdv_SetFailedToFindBlockHandler((void (*)())CC_RW2RX(GetCursorAddress<uintptr_t>()));
+		if (pins40)
+		{
+			Label resume;
+			B(&resume);
+			emitPinThunk40();
+			Bind(&resume);
+		}
 		if (mmu_enabled())
 		{
 			GenCallRuntime(rdv_FailedToFindBlock_pc);
@@ -1568,7 +1649,11 @@ public:
 			// Use x28 as sh4 context pointer. x27 is callee-saved and
 			// otherwise unused without MMU: keep the direct memory base here.
 			Mov(x28, x0);
-			Add(x27, x28, sizeof(Sh4Context));
+			if (window40)
+				Mov(x27, reinterpret_cast<uintptr_t>(virtmem::trace40Window()));
+			else
+				Add(x27, x28, sizeof(Sh4Context));
+			if (pins40) pinReload40();
 		}
 		Label do_interrupts;
 
@@ -1601,6 +1686,7 @@ public:
 		Br(x0);
 
 		Bind(&end_mainloop);
+		if (pins40) pinSave40();
 		if (mmu_enabled())
 			// Pop context
 			Add(sp, sp, 16);
@@ -1656,8 +1742,8 @@ public:
 		// w0: vaddr
 		checkBlockFpu = GetCursorAddress<DynaCode *>();
 		Label fpu_enabled;
-		Ldr(w10, sh4_context_mem_operand(&sh4ctx.sr.status));
-		Tbz(w10, 15, &fpu_enabled);			// test SR.FD bit
+		Ldr((pins40 ? w2 : w10), sh4_context_mem_operand(&sh4ctx.sr.status));
+		Tbz((pins40 ? w2 : w10), 15, &fpu_enabled);			// test SR.FD bit
 
 		Mov(w1, Sh4Ex_FpuDisabled);	// exception code
 		GenCallRuntime(Do_Exception);
@@ -1711,8 +1797,8 @@ public:
 		// Store Queue write handlers
 		Label writeStoreQueue32Label;
 		Bind(&writeStoreQueue32Label);
-		Lsr(x7, x0, 26);
-		Cmp(x7, 0x38);
+		Lsr((pins40 ? x2 : x7), x0, 26);
+		Cmp((pins40 ? x2 : x7), 0x38);
 		GenBranchRuntime(addrspace::write32, Condition::ne);
 		And(x0, x0, 0x3f);
 		Str(w1, MemOperand(x28, x0));
@@ -1720,8 +1806,8 @@ public:
 
 		Label writeStoreQueue64Label;
 		Bind(&writeStoreQueue64Label);
-		Lsr(x7, x0, 26);
-		Cmp(x7, 0x38);
+		Lsr((pins40 ? x2 : x7), x0, 26);
+		Cmp((pins40 ? x2 : x7), 0x38);
 		GenBranchRuntime(addrspace::write64, Condition::ne);
 		And(x0, x0, 0x3f);
 		Str(x1, MemOperand(x28, x0));
@@ -1745,6 +1831,9 @@ public:
 		GenBranchRuntime(addrspace::write32);
 		memoryWriteStub[3] = GetCursorAddress<DynaCode *>();
 		GenBranchRuntime(addrspace::write64);
+		if (window40)
+			emitWindowStubs40(GetLabelAddress<DynaCode *>(&writeStoreQueue32Label),
+				GetLabelAddress<DynaCode *>(&writeStoreQueue64Label));
 
 		FinalizeCode();
 		codeBuffer.advance(GetBuffer()->GetSizeInBytes());
@@ -1783,6 +1872,11 @@ private:
 	template <typename R, typename... P>
 	void GenCallRuntime(R (*function)(P...))
 	{
+		if (pins40) {
+			Mov(x16, reinterpret_cast<uintptr_t>(function));
+			GenCall(pinThunk40);
+			return;
+		}
 		ptrdiff_t offset = reinterpret_cast<uintptr_t>(function) - reinterpret_cast<uintptr_t>(CC_RW2RX(GetBuffer()->GetStartAddress<void*>()));
 		verify((offset & 3) == 0);
 		if (offset < -128 * 1024 * 1024 || offset > 128 * 1024 * 1024)
@@ -1811,6 +1905,14 @@ private:
    template <typename R, typename... P>
 	void GenBranchRuntime(R (*target)(P...), Condition cond = al)
 	{
+		if (pins40) {
+			Label done;
+			if (cond!=al) B(&done, (Condition)((u32)cond^1));
+			Mov(x16, reinterpret_cast<uintptr_t>(target));
+			GenBranch(pinThunk40);
+			Bind(&done);
+			return;
+		}
 		ptrdiff_t offset = reinterpret_cast<uintptr_t>(target) - reinterpret_cast<uintptr_t>(CC_RW2RX(GetBuffer()->GetStartAddress<void*>()));
 		verify((offset & 3) == 0);
 		if (offset < -128 * 1024 * 1024 || offset > 128 * 1024 * 1024)
@@ -1886,7 +1988,7 @@ private:
 			// Preserve an allocated address register until the rewrite prefix.
 			const Register& address = GenMemAddr(op);
 			// This move must survive replacing the entire fast-access slot.
-			if (address.GetCode() != w0.GetCode())
+			if (!window40 && address.GetCode() != w0.GetCode())
 				Mov(w0, address);
 			GenReadMemoryFast(op, opid, &address);
 		}
@@ -2039,6 +2141,20 @@ private:
 		if (!addrspace::virtmemEnabled())
 			return false;
 
+		if (window40 && directAddress)
+		{
+			const MemOperand mem(x27, directAddress->W(), UXTW);
+			switch (op.size)
+			{
+			case 1: Ldrsb(w0, mem); break;
+			case 2: Ldrsh(w0, mem); break;
+			case 4: Ldr(w0, mem); break;
+			case 8: Ldr(x0, mem); break;
+			default: die("Invalid access size");
+			}
+			return true;
+		}
+
 		Instruction *start_instruction = GetCursorAddress<Instruction *>();
 
 		// WARNING: the rewrite code relies on having 2 ops before the memory access
@@ -2089,7 +2205,7 @@ private:
 		if (optimise && addrspace::virtmemEnabled() && !mmu_enabled())
 		{
 			directAddress = &GenMemAddr(op);
-			if (directAddress->GetCode() != w0.GetCode())
+			if (!window40 && directAddress->GetCode() != w0.GetCode())
 				Mov(w0, *directAddress);
 		}
 		else
@@ -2201,6 +2317,20 @@ private:
 		if (!addrspace::virtmemEnabled())
 			return false;
 
+		if (window40 && directAddress)
+		{
+			const MemOperand mem(x27, directAddress->W(), UXTW);
+			switch (op.size)
+			{
+			case 1: Strb(zeroValue ? wzr : w1, mem); break;
+			case 2: Strh(zeroValue ? wzr : w1, mem); break;
+			case 4: Str(zeroValue ? wzr : w1, mem); break;
+			case 8: Str(zeroValue ? xzr : x1, mem); break;
+			default: die("Invalid access size");
+			}
+			return true;
+		}
+
 		Instruction *start_instruction = GetCursorAddress<Instruction *>();
 
 		// WARNING: the rewrite code relies on having 2 ops before the memory access
@@ -2267,31 +2397,31 @@ private:
 			u8* ptr = GetMemPtr(block->addr, sz);
 			if (ptr != NULL)
 			{
-				Ldr(x9, reinterpret_cast<uintptr_t>(ptr));
+				Ldr((pins40 ? x1 : x9), reinterpret_cast<uintptr_t>(ptr));
 
 				while (sz > 0)
 				{
 					if (sz >= 8)
 					{
-						Ldr(x10, MemOperand(x9, 8, PostIndex));
-						Ldr(x11, *(u64*)ptr);
-						Cmp(x10, x11);
+						Ldr((pins40 ? x2 : x10), MemOperand((pins40 ? x1 : x9), 8, PostIndex));
+						Ldr((pins40 ? x3 : x11), *(u64*)ptr);
+						Cmp((pins40 ? x2 : x10), (pins40 ? x3 : x11));
 						sz -= 8;
 						ptr += 8;
 					}
 					else if (sz >= 4)
 					{
-						Ldr(w10, MemOperand(x9, 4, PostIndex));
-						Ldr(w11, *(u32*)ptr);
-						Cmp(w10, w11);
+						Ldr((pins40 ? w2 : w10), MemOperand((pins40 ? x1 : x9), 4, PostIndex));
+						Ldr((pins40 ? w3 : w11), *(u32*)ptr);
+						Cmp((pins40 ? w2 : w10), (pins40 ? w3 : w11));
 						sz -= 4;
 						ptr += 4;
 					}
 					else
 					{
-						Ldrh(w10, MemOperand(x9, 2, PostIndex));
-						Mov(w11, *(u16*)ptr);
-						Cmp(w10, w11);
+						Ldrh((pins40 ? w2 : w10), MemOperand((pins40 ? x1 : x9), 2, PostIndex));
+						Mov((pins40 ? w3 : w11), *(u16*)ptr);
+						Cmp((pins40 ? w2 : w10), (pins40 ? w3 : w11));
 						sz -= 2;
 						ptr += 2;
 					}
@@ -2336,8 +2466,8 @@ private:
 					Ldr(reg.W(), sh4_context_mem_operand(param._reg));
 				if (param.is_r64f())
 				{
-					Fmov(w15, regalloc.MapVRegister(param, 1));
-					Bfm(reg, x15, 32, 31);
+					Fmov((pins40 ? w3 : w15), regalloc.MapVRegister(param, 1));
+					Bfm(reg, (pins40 ? x3 : x15), 32, 31);
 				}
 			}
 			else
@@ -2557,6 +2687,9 @@ public:
 		u32 size = 0;
 		bool found = false;
 		u32 masked = armv8_op & STR_LDR_MASK;
+		const bool compact = (armv8_op & 0x0000e000u) == 0x4000u
+			&& ((armv8_op>>5)&31)==27 && window40;
+		if (compact) masked |= 0x2000u;
 		for (u32 i = 0; i < std::size(armv8_mem_ops); i++)
 		{
 			if (masked == armv8_mem_ops[i])
@@ -2569,13 +2702,22 @@ public:
 		}
 		verify(found);
 
-		// Skip the two-instruction address prefix (MMU: ubfx/add;
-		// direct base: ubfx/nop). Guest-address preparation stays outside
-		// this slot so repeated slow accesses still receive the right x0.
-		u32 *code_rewrite = code_ptr - 2;
+		// A window access is one instruction. Its stub reconstructs the
+		// full address from Rm even on every subsequent invocation.
+		u32 *code_rewrite = compact ? code_ptr : code_ptr - 2;
 		Arm64Assembler *assembler = new Arm64Assembler(*sh4ctx, *codeBuffer, code_rewrite);
 		const bool zeroValue = !is_read && (armv8_op & 31) == 31;
-		if (is_read)
+		if (compact)
+		{
+			const unsigned rm=(armv8_op>>16)&31;
+			const u32 va=u32(uintptr_t(faultAddress)-uintptr_t(virtmem::trace40Window()));
+			const unsigned index = size==1?0:size==2?1:size==4?2:3;
+			const bool sq=!is_read && size>=4 && (va>>26)==0x38;
+			const unsigned k=sq ? 12+(zeroValue?2:0)+(size==8) :
+				(is_read ? 0 : zeroValue ? 8 : 4)+index;
+			assembler->redirect40(rm,k);
+		}
+		else if (is_read)
 			assembler->GenReadMemorySlow(size);
 		else if (!is_read && size >= 4 && (context.x0 >> 26) == 0x38)
 			assembler->GenWriteStoreQueue(size, zeroValue);

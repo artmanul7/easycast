@@ -152,6 +152,22 @@ static inline float innerProduct(const float *f1, const float *f2)
 	return fixNaN((float)f);
 }
 
+static inline void ftrvCanonical(float *fd, const float *fn, const float *fm)
+{
+#if defined(__aarch64__)
+	ftrvAarch64(fd, fn, fm);
+#else
+	const float v1 = innerProduct<4>(fn, fm);
+	const float v2 = innerProduct<4>(fn, fm + 1);
+	const float v3 = innerProduct<4>(fn, fm + 2);
+	const float v4 = innerProduct<4>(fn, fm + 3);
+	fd[0] = v1;
+	fd[1] = v2;
+	fd[2] = v3;
+	fd[3] = v4;
+#endif
+}
+
 #endif
 
 #else
@@ -929,18 +945,7 @@ shil_canonical
 (
 void,f1,(float *fd, const float *fn, const float *fm),
 
-#if defined(__aarch64__)
-	ftrvAarch64(fd, fn, fm);
-#else
-	float v1 = innerProduct<4>(fn, fm);
-	float v2 = innerProduct<4>(fn, fm + 1);
-	float v3 = innerProduct<4>(fn, fm + 2);
-	float v4 = innerProduct<4>(fn, fm + 3);
-	fd[0] = v1;
-	fd[1] = v2;
-	fd[2] = v3;
-	fd[3] = v4;
-#endif
+	ftrvCanonical(fd, fn, fm);
 )
 
 shil_compile

@@ -37,13 +37,16 @@ static eFReg alloc_fregs[] = { S8, S9, S10, S11, S12, S13, S14, S15, (eFReg)-1 }
 
 class Arm64Assembler;
 
-struct Arm64RegAlloc : RegAlloc<eReg, eFReg, ALLOC_F64, true>
+struct Arm64RegAlloc : RegAlloc<eReg, eFReg, ALLOC_F64, true, true>
 {
 	Arm64RegAlloc(Arm64Assembler *assembler) : assembler(assembler) {}
 
-	void DoAlloc(RuntimeBlockInfo* block)
+	void DoAlloc(RuntimeBlockInfo* block, bool pin)
 	{
-		RegAlloc::DoAlloc(block, alloc_regs, alloc_fregs);
+		// X18 belongs to the platform on Android. T is kept in W7.
+		static const eReg pool[] = {W4,W5,W6,(eReg)-1};
+		pin40 = pin;
+		RegAlloc::DoAlloc(block, pin ? pool : alloc_regs, alloc_fregs);
 	}
 
 	void Preload(u32 reg, eReg nreg) override;

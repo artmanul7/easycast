@@ -30,10 +30,18 @@
 
 #define ssa_printf(...) DEBUG_LOG(DYNAREC, __VA_ARGS__)
 
-template<typename nreg_t, typename nregf_t, bool AllocVec2 = false, bool DeferSafeIntWrites = false>
+template<typename nreg_t, typename nregf_t, bool AllocVec2 = false, bool DeferSafeIntWrites = false, bool Pin40 = false>
 class RegAlloc
 {
 public:
+	static int fixed40(Sh4RegType r)
+	{
+		if (r>=reg_r0 && r<=reg_r7) return 19+int(r)-int(reg_r0);
+		if (r>=reg_r8 && r<=reg_r15) return 8+int(r)-int(reg_r8);
+		return r==reg_sr_T ? 7 : -1;
+	}
+	bool pin40 = false;
+	bool fixedReg40(Sh4RegType r) const { return Pin40 && pin40 && fixed40(r)>=0; }
 	RegAlloc() = default;
 	virtual ~RegAlloc() = default;
 
@@ -296,6 +304,7 @@ private:
 
 	nreg_t mapg(Sh4RegType reg)
 	{
+		if (fixedReg40(reg)) return (nreg_t)fixed40(reg);
 		verify(reg_alloced.count(reg));
 		return (nreg_t)reg_alloced[reg].host_reg;
 	}
@@ -315,6 +324,7 @@ private:
 
 	bool IsAllocg(Sh4RegType reg)
 	{
+		if (fixedReg40(reg)) return true;
 		if (IsFloat(reg))
 			return false;
 		return reg_alloced.find(reg) != reg_alloced.end();
@@ -401,6 +411,7 @@ private:
 		for (u32 i = 0; i < param.count(); i++)
 		{
 			Sh4RegType sh4reg = (Sh4RegType)(param._reg + i);
+			if (fixedReg40(sh4reg)) continue;
 			auto it = reg_alloced.find(sh4reg);
 			if (it == reg_alloced.end())
 			{
@@ -479,6 +490,7 @@ private:
 		for (u32 i = 0; i < param.count(); i++)
 		{
 			Sh4RegType sh4reg = (Sh4RegType)(param._reg + i);
+			if (fixedReg40(sh4reg)) continue;
 			auto it = reg_alloced.find(sh4reg);
 			if (it == reg_alloced.end())
 			{
