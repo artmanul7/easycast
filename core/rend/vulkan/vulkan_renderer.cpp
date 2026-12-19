@@ -46,6 +46,7 @@ void BaseVulkanRenderer::Term()
 	framebufferDrawer.reset();
 	quadPipeline.reset();
 	textureCache.Clear();
+	yuvUploads = {};
 	fogTexture = nullptr;
 	paletteTexture = nullptr;
 	texCommandPool.Term();
@@ -66,6 +67,7 @@ BaseTextureCacheData *BaseVulkanRenderer::GetTexture(TSP tsp, TCW tcw, int area)
 		//if (textureCache.IsInFlight(tf, true))
 		//	textureCache.DestroyLater(tf);
 		tf->SetCommandBuffer(texCommandBuffer);
+		tf->setYuvCache(texCommandPool.transferSlotReady() ? &yuvUploads : nullptr);
 		if (!tf->Update())
 		{
 			tf->SetCommandBuffer(nullptr);
@@ -99,6 +101,7 @@ void BaseVulkanRenderer::Process(TA_context* ctx)
 
 	// Recycle allocations after the frame fence. Term() destroys the pools.
 	texCommandPool.BeginFrame({});
+	yuvUploads.start(texCommandPool.GetIndex());
 	textureCache.SetCurrentIndex(texCommandPool.GetIndex());
 	textureCache.Cleanup();
 

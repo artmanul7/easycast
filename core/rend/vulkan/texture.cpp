@@ -150,7 +150,10 @@ void setImageLayout(vk::CommandBuffer const& commandBuffer, vk::Image image, vk:
 
 void Texture::UploadToGPU(int width, int height, const u8 *data, bool mipmapped, bool mipmapsIncluded)
 {
+	yuvStamp = 0;
+#ifdef EASYCAST_BENCH_TOOLS
 	easycast_diag::Scope easycastScope(easycast_diag::c().texNs, easycast_diag::c().texs);
+#endif
 	vk::Format format = vk::Format::eUndefined;
 	u32 dataSize = width * height * 2;
 	switch (tex_type)
@@ -417,6 +420,7 @@ void Texture::GenerateMipmaps()
 
 void Texture::deferDeleteResource(FlightManager *manager)
 {
+	yuvStamp = 0;
 	class ResourceDeleter : public Deletable
 	{
 	public:
@@ -506,4 +510,95 @@ void TextureCache::Cleanup()
 		if (clearTexture(&cache[id]))
 			cache.erase(id);
 	}
+}
+
+// Same signed arithmetic and saturation as YUV422<RGBAPacker> in texconv.cpp.
+static void convertYuvRows(const u8 *src, u8 *out, u32 pixels)
+{
+	for (; pixels >= 2; pixels -= 2, src += 4, out += 8)
+	{
+		const int u = int(src[0]) - 128, v = int(src[2]) - 128;
+		for (unsigned i = 0; i < 2; ++i)
+		{
+			const int y = src[2 * i + 1];
+			out[4 * i]     = std::clamp(y + v * 11 / 8, 0, 255);
+			out[4 * i + 1] = std::clamp(y - (u * 11 + v * 22) / 32, 0, 255);
+			out[4 * i + 2] = std::clamp(y + u * 110 / 64, 0, 255);
+			out[4 * i + 3] = 255;
+		}
+	}
+}
+
+bool Texture::updatePlanarYuv(const u8 *src, u32 stride, u32 rows)
+{
+	// The initial upload and all unsupported layouts use the normal path.
+	if (!yuvCache || !commandBuffer || !image || !needsStaging || readOnlyImageView
+			|| format != vk::Format::eR8G8B8A8Unorm || mipmapLevels != 1
+			|| extent.width != width || extent.height != rows || rows == 0
+			|| rows > 256 || width > 512 || stride < 16 || (stride & 15) || stride > width)
+		return false;
+	auto& cache = *yuvCache;
+	if (cache.used || cache.index < 0 || cache.index >= 2)
+		return false;
+
+	// Compare and convert the same immutable data, even if emulation continues.
+	const u32 pitch = stride * 2;
+	std::unique_ptr<u8[]> snapshot(new (std::nothrow) u8[pitch * rows]);
+	if (!snapshot)
+		return false;
+	memcpy(snapshot.get(), src, pitch * rows);
+	src = snapshot.get();
+
+	YuvUploadCache::Snapshot *old = nullptr;
+	if (yuvStamp && yuvStride == stride)
+		for (auto& entry : cache.previous)
+			if (entry.stamp == yuvStamp)
+				old = &entry;
+	u32 first = 0, end = rows;
+	if (old)
+	{
+		const u8 *prev = old->pixels.get();
+		while (first < end && !memcmp(prev + first * pitch, src + first * pitch, pitch))
+			++first;
+		while (end > first && !memcmp(prev + (end - 1) * pitch, src + (end - 1) * pitch, pitch))
+			--end;
+		if (first == end)
+		{
+			protectVRam();
+			return true;
+		}
+	}
+
+	auto& buffer = cache.transfer[cache.index];
+	u8 *mapped;
+	try
+	{
+		if (!buffer)
+			buffer = std::make_unique<BufferData>(512 * 256 * 4, vk::BufferUsageFlagBits::eTransferSrc);
+		mapped = static_cast<u8 *>(buffer->MapMemory());
+	}
+	catch (const std::bad_alloc&) { return false; }
+	catch (const vk::SystemError&) { return false; }
+	if (!mapped)
+		return false;
+
+	cache.used = true;
+	const u32 count = end - first;
+	convertYuvRows(src + first * pitch, mapped, stride * count);
+	buffer->UnmapMemory();
+	protectVRam();
+
+	setImageLayout(commandBuffer, image.get(), format, 1, vk::ImageLayout::eShaderReadOnlyOptimal,
+			vk::ImageLayout::eTransferDstOptimal);
+	vk::BufferImageCopy copy(0, stride, count, vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1),
+			vk::Offset3D(0, int32_t(first), 0), vk::Extent3D(stride, count, 1));
+	commandBuffer.copyBufferToImage(buffer->buffer.get(), image.get(), vk::ImageLayout::eTransferDstOptimal, copy);
+	setImageLayout(commandBuffer, image.get(), format, 1, vk::ImageLayout::eTransferDstOptimal,
+			vk::ImageLayout::eShaderReadOnlyOptimal);
+
+	auto& slot = old ? *old : cache.previous[cache.victim++ % 2];
+	slot.pixels = std::move(snapshot);
+	yuvStamp = slot.stamp = ++cache.serial;
+	yuvStride = stride;
+	return true;
 }

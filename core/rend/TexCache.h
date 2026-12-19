@@ -149,6 +149,8 @@ public:
 
 	void ComputeHash();
 	bool Update();
+	// A renderer can update a complete planar YUV image without a temporary RGBA texture.
+	virtual bool updatePlanarYuv(const u8 *, u32, u32) { return false; }
 	virtual void UploadToGPU(int width, int height, const u8 *temp_tex_buffer, bool mipmapped, bool mipmapsIncluded = false) = 0;
 	virtual bool Force32BitTexture(TextureType type) const { return false; }
 	void CheckCustomTexture();

@@ -23,6 +23,7 @@
 
 void CommandPool::Init(size_t chainSize)
 {
+	slotReady = false;
 	this->chainSize = chainSize;
 	device = VulkanContext::Instance()->GetDevice();
 	if (commandPools.size() > chainSize)
@@ -80,6 +81,7 @@ void CommandPool::BeginFrame(vk::CommandPoolResetFlags flags)
 	std::vector<vk::UniqueCommandBuffer>& freeBuf = freeBuffers[index];
 	std::move(inFlightBuf.begin(), inFlightBuf.end(), std::back_inserter(freeBuf));
 	inFlightBuf.clear();
+	slotReady = chainSize == 2 && res == vk::Result::eSuccess;
 	device.resetCommandPool(*commandPools[index], flags);
 	inFlightObjects[index].clear();
 	lastBuffers.clear();

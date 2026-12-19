@@ -33,6 +33,32 @@
 
 void setImageLayout(vk::CommandBuffer const& commandBuffer, vk::Image image, vk::Format format, u32 mipmapLevels, vk::ImageLayout oldImageLayout, vk::ImageLayout newImageLayout);
 
+// Shared by the renderer, bounded independently of the size of the texture cache.
+// The two staging buffers follow the two fences in texCommandPool.
+struct YuvUploadCache
+{
+	struct Snapshot
+	{
+		u64 stamp = 0;
+		std::unique_ptr<u8[]> pixels;
+	};
+	Snapshot previous[2];
+	std::unique_ptr<BufferData> transfer[2];
+	u64 serial = 0;
+	unsigned victim = 0;
+	int index = -1;
+	bool used = true;
+
+	void start(int slot)
+	{
+		if (index != slot)
+		{
+			index = slot;
+			used = false;
+		}
+	}
+};
+
 class Texture final : public BaseTextureCacheData
 {
 public:
@@ -56,6 +82,7 @@ public:
 	}
 
 	void UploadToGPU(int width, int height, const u8 *data, bool mipmapped, bool mipmapsIncluded = false) override;
+	void setYuvCache(YuvUploadCache *cache) { yuvCache = cache; }
 	u64 GetIntId() { return (u64)reinterpret_cast<uintptr_t>(this); }
 	std::string GetId() override { char s[20]; snprintf(s, sizeof(s), "%p", this); return s; }
 	vk::ImageView GetImageView() const { return *imageView; }
@@ -69,6 +96,10 @@ public:
 private:
 	void Init(u32 width, u32 height, vk::Format format ,u32 dataSize, bool mipmapped, bool mipmapsIncluded);
 	void SetImage(u32 size, const void *data, bool isNew, bool genMipmaps);
+	bool updatePlanarYuv(const u8 *src, u32 stride, u32 rows) override;
+	YuvUploadCache *yuvCache = nullptr;
+	u64 yuvStamp = 0;
+	u32 yuvStride = 0;
 	void CreateImage(vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::ImageLayout initialLayout,
 			vk::ImageAspectFlags aspectMask);
 	void GenerateMipmaps();
