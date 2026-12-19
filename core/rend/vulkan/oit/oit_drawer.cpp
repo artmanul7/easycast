@@ -431,9 +431,32 @@ bool OITDrawer::Draw(const Texture *fogTexture, const Texture *paletteTexture)
     					targetFramebuffer, viewport, clear_colors),
     			vk::SubpassContents::eInline);
 
+		// EasyCast: the depth pre-pass only matters for opaque modifier volumes (shadows need the final depth)
+		const bool easycastMv = current_pass.mvo_count != previous_pass.mvo_count;
+		const bool easycastSkipPrepass = easycast_oit::z1() && !rendContext->isRTT && initialPass && finalPass && !easycastMv;
+		if (!rendContext->isRTT)
+		{
+			easycast_oit::Scene &sc = easycast_oit::scene();
+			sc.passes++;
+			if (initialPass) sc.frames++;
+			if (easycastMv) sc.mvFrames++;
+			if (easycastSkipPrepass) sc.skipped++;
+			sc.op += current_pass.op_count - previous_pass.op_count;
+			sc.pt += current_pass.pt_count - previous_pass.pt_count;
+			sc.tr += current_pass.tr_count - previous_pass.tr_count;
+		}
 		// Depth + stencil subpass
-		DrawList(cmdBuffer, ListType_Opaque, false, Pass::Depth, rendContext->global_param_op, previous_pass.op_count, current_pass.op_count);
-		DrawList(cmdBuffer, ListType_Punch_Through, false, Pass::Depth, rendContext->global_param_pt, previous_pass.pt_count, current_pass.pt_count);
+		if (!easycastSkipPrepass)
+		{
+			DrawList(cmdBuffer, ListType_Opaque, false, Pass::Depth, rendContext->global_param_op, previous_pass.op_count, current_pass.op_count);
+			DrawList(cmdBuffer, ListType_Punch_Through, false, Pass::Depth, rendContext->global_param_pt, previous_pass.pt_count, current_pass.pt_count);
+		}
+		else
+		{
+			// EasyCast: opaque + punch-through once, colour and depth together (no shadow volume in this frame)
+			DrawList(cmdBuffer, ListType_Opaque, false, Pass::ColorPre, rendContext->global_param_op, previous_pass.op_count, current_pass.op_count);
+			DrawList(cmdBuffer, ListType_Punch_Through, false, Pass::ColorPre, rendContext->global_param_pt, previous_pass.pt_count, current_pass.pt_count);
+		}
 
 		DrawModifierVolumes<false>(cmdBuffer, previous_pass.mvo_count, current_pass.mvo_count - previous_pass.mvo_count, rendContext->global_param_mvo.data());
 
@@ -441,8 +464,11 @@ bool OITDrawer::Draw(const Texture *fogTexture, const Texture *paletteTexture)
 		cmdBuffer.nextSubpass(vk::SubpassContents::eInline);
 
 		// OP + PT
-		DrawList(cmdBuffer, ListType_Opaque, false, Pass::Color, rendContext->global_param_op, previous_pass.op_count, current_pass.op_count);
-		DrawList(cmdBuffer, ListType_Punch_Through, false, Pass::Color, rendContext->global_param_pt, previous_pass.pt_count, current_pass.pt_count);
+		if (!easycastSkipPrepass)
+		{
+			DrawList(cmdBuffer, ListType_Opaque, false, Pass::Color, rendContext->global_param_op, previous_pass.op_count, current_pass.op_count);
+			DrawList(cmdBuffer, ListType_Punch_Through, false, Pass::Color, rendContext->global_param_pt, previous_pass.pt_count, current_pass.pt_count);
+		}
 
 		// TR
 		if (firstFrameAfterInit)
@@ -504,6 +530,7 @@ bool OITDrawer::Draw(const Texture *fogTexture, const Texture *paletteTexture)
 		cmdBuffer.endRenderPass();
 		previous_pass = current_pass;
     }
+    easycast_oit::frameEnd(cmdBuffer, oitBuffers->getPixelCounterBuffer(), !rendContext->isRTT);
     curMainBuffer = nullptr;
 
 	return !rendContext->isRTT;
