@@ -32,6 +32,7 @@ static int easycastLastPolyNumber = -1;
 #include "rend/sorter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 void OITDrawer::DrawPoly(const vk::CommandBuffer& cmdBuffer, u32 listType, bool autosort, Pass pass,
@@ -92,7 +93,9 @@ void OITDrawer::DrawPoly(const vk::CommandBuffer& cmdBuffer, u32 listType, bool 
 		pushConstants.ignore_tex_alpha0 = poly.tsp.IgnoreTexA;
 		pushConstants.ignore_tex_alpha1 = poly.tsp1.IgnoreTexA;
 	}
-	if (!easycastPushValid || std::memcmp(&pushConstants, &easycastLastPush, sizeof(pushConstants)) != 0)
+	if (pass==Pass::OIT && &poly==easycastSlotPoly)
+        pushConstants.blend_mode0.z=1;
+    if (!easycastPushValid || std::memcmp(&pushConstants, &easycastLastPush, sizeof(pushConstants)) != 0)
 	{
 		cmdBuffer.pushConstants<OITDescriptorSets::PushConstants>(pipelineManager->GetPipelineLayout(), vk::ShaderStageFlagBits::eFragment, 0, pushConstants);
 		easycastLastPush = pushConstants;
@@ -346,6 +349,77 @@ bool OITDrawer::Draw(const Texture *fogTexture, const Texture *paletteTexture)
 	fragUniforms.pixelBufferSize = oitBuffers->getPixelBufferSize() / 16;
 	fragUniforms.pixelBufferAddress = pixelBufferAddress;
 	fragUniforms.viewportWidth = maxWidth;
+// Called once per frame. A single rectangle owns the first 640*480 slots.
+// Other fragments use the same counter as before, reset just beyond that range.
+easycastSlotPoly = nullptr;
+if (easycast_oit::slotEnabled() && !rendContext->isRTT && !settings.platform.isNaomi2()
+    && !config::NativeDepthInterpolation && rendContext->render_passes.size()==1
+    && rendContext->render_passes[0].autosort && viewport.offset.x==0 && viewport.offset.y==0
+    && viewport.extent.width==640 && viewport.extent.height==480 && maxWidth==640)
+{
+    const auto pickSlot = [&]() -> const PolyParam* {
+        const auto &polys=rendContext->global_param_tr;
+        const auto &idx=rendContext->idx;
+        const auto &verts=rendContext->verts;
+        const unsigned end=rendContext->render_passes[0].tr_count;
+        if (end>polys.size()) return nullptr;
+        glm::mat4 nativeMatrix(1.f);
+        nativeMatrix[0][0]=1.f/320.f; nativeMatrix[1][1]=1.f/240.f;
+        nativeMatrix[3][0]=-1.f; nativeMatrix[3][1]=-1.f;
+        if (vtxUniforms.ndcMat!=nativeMatrix) return nullptr;
+
+        const PolyParam *found=nullptr;
+        for (unsigned i=end;i>0;--i) {
+            const auto &p=polys[i-1];
+            if (p.count!=4 || p.pcw.Texture || p.pcw.Shadow || p.pcw.Volume
+                || p.tsp1.full!=0xffffffffu || p.tcw1.full!=0xffffffffu
+                || (p.tsp.full>>24)!=0x94u || p.isNaomi2()) continue;
+            if (size_t(p.first)+4>idx.size()) return nullptr;
+            bool rectangle=true;
+            for (unsigned j=0;j<4;++j) {
+                unsigned k=idx[p.first+j];
+                if (k>=verts.size()) { rectangle=false;break; }
+                const auto &v=verts[k];
+                if (v.x!=float(j%2)*640.f || v.y!=float(j/2)*480.f || v.z!=1.f) {
+                    rectangle=false;break;
+                }
+            }
+            if (rectangle) {found=&p;break;}
+        }
+        if (!found) return nullptr;
+
+        // Only a single-sample, axis-aligned native viewport. Bound every triangle,
+        // ignoring rejection by culling, scissor and depth. Pad for raster precision.
+        uint64_t limit=640u*480u;
+        if (limit>fragUniforms.pixelBufferSize) return nullptr;
+        for (unsigned i=0;i<end;++i) {
+            const auto &p=polys[i];
+            if (&p==found || p.count<3) continue;
+            if (p.isNaomi2() || size_t(p.first)+p.count>idx.size()) return nullptr;
+            float xs[3]={},ys[3]={};
+            unsigned run=0;
+            for (unsigned j=0;j<p.count;++j) {
+                unsigned k=idx[p.first+j];
+                if (k==0xffffffffu) {run=0;continue;}
+                if (k>=verts.size()) return nullptr;
+                const auto &v=verts[k];
+                if (!(v.x>=-16384.f && v.x<=16384.f && v.y>=-16384.f && v.y<=16384.f
+                    && v.z>=0.f && v.z<=1e20f)) return nullptr;
+                xs[run%3]=v.x; ys[run%3]=v.y;
+                if (++run<3) continue;
+                auto span=[](const float *a,int size){
+                    float lo=std::min(a[0],std::min(a[1],a[2])),hi=std::max(a[0],std::max(a[1],a[2]));
+                    return std::max(0,std::min(size,int(std::ceil(hi))+2)-std::max(0,int(std::floor(lo))-2));
+                };
+                limit+=span(xs,640)*span(ys,480);
+                if (limit>fragUniforms.pixelBufferSize) return nullptr;
+            }
+        }
+        return found;
+    };
+    easycastSlotPoly=pickSlot();
+}
+
 	dithering = config::EmulateFramebuffer && rendContext->fb_W_CTRL.fb_dither && rendContext->fb_W_CTRL.fb_packmode <= 3;
 	if (dithering)
 	{
@@ -427,7 +501,10 @@ bool OITDrawer::Draw(const Texture *fogTexture, const Texture *paletteTexture)
 				!!pixelBufferAddress);
 
         // Reset the pixel counter
-    	oitBuffers->ResetPixelCounter(cmdBuffer);
+    	if (easycastSlotPoly)
+            cmdBuffer.fillBuffer(oitBuffers->getPixelCounterBuffer(), 0, sizeof(uint32_t), 640u*480u);
+        else
+            oitBuffers->ResetPixelCounter(cmdBuffer);
 
     	const bool initialPass = render_pass == 0;
     	const bool finalPass = render_pass == (int)rendContext->render_passes.size() - 1;

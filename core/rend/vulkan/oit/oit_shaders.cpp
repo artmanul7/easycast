@@ -411,7 +411,15 @@ void main()
 		// EasyCast measuring: fragment not stored
 	#elif PASS == PASS_OIT
 		ivec2 coords = ivec2(gl_FragCoord.xy);
-		uint idx =  getNextPixelIndex();
+		#if EASYCAST_SLOT == 1 && pp_Texture == 0 && pp_TwoVolumes == 0
+        uint idx;
+        if (pushConstants.blend_mode0.z!=0)
+            idx=uint(coords.x)+uint(coords.y)*640u;
+        else
+            idx=getNextPixelIndex();
+#else
+        uint idx =  getNextPixelIndex();
+#endif
 		
 		Pixel pixel;
 		pixel.color = packColors(clamp(color, vec4(0.0), vec4(1.0)));
@@ -988,6 +996,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FragmentShaderParam
 		.addConstant("EASYCAST_NOSTENCIL", params.pass == Pass::ColorPre ? 1 : 0)
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
 		.addConstant("EASYCAST_OIT_AGG", easycast_oit::agg() && params.pass == Pass::OIT ? 1 : 0)
+        .addConstant("EASYCAST_SLOT", easycast_oit::slotEnabled() && params.pass==Pass::OIT ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() && params.pass == Pass::OIT ? "writeonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(GouraudSource)
