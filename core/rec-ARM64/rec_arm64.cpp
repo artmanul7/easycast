@@ -45,8 +45,9 @@ using namespace vixl::aarch64;
 #include "oslib/virtmem.h"
 #include "emulator.h"
 #include "hw/sh4/dyna/easycast_idle.h"
-
-
+#include "hw/sh4/modules/mmu.h"
+static_assert(sizeof(void*)==8 && offsetof(MmuPageMapping,mask)==8 && offsetof(MmuPageMapping,base)==12);
+static_assert(offsetof(TLB_Entry,Address)==0 && offsetof(TLB_Entry,Data)==4);
 namespace {
 enum Trial42 : unsigned { Counter42=1, Cold42=2, Float42=4, Depth42=16, Mmu42=32 };
 constexpr unsigned mask42() { return 55u; }
@@ -76,14 +77,35 @@ struct DynaCode;
 
 static bool window40, pins40;
 static bool counter42, fp42;
-
+static bool hasPinnedState() {return pins40 || fp42 || counter42;}
 static DynaCode *pinThunk40;
 // One shared recovery stub per address register, width and operation.
 static DynaCode *slow40[32][16];
 static DynaCode *arm64_intc_sched;
 static DynaCode *arm64_no_update;
+static DynaCode *samePageDispatch;
+static_assert(sizeof(MmuPageMapping)==32 && offsetof(MmuPageMapping,generation)==24);
+static inline MmuPageMapping &instructionPageSlot(u32 a) {
+    return instructionPages[((a>>12)^(a>>20)) & 255];
+}
+static bool rememberInstructionPage(u32 a,u32 tag) {
+    if ((a&0x80000001u) || currentMmuPage.pageTag!=tag || currentMmuPage.mask!=0xfffff000u)
+        return false;
+    auto &dst=instructionPageSlot(a);
+    dst=currentMmuPage;
+    dst.generation=*mmuTableGenerationPtr();
+    return true;
+}
+static DynarecCodeEntryPtr lookupAndRememberBlock(u32 a) {
+    const u32 tag=(a&~4095u)|CCN_PTEH.ASID;
+    auto result=bm_GetCodeByVAddr(a);
+    if (p_sh4rcb->cntx.pc==a)
+        rememberInstructionPage(a,tag);
+    return result;
+}
+static_assert(offsetof(MmuPageMapping,pageTag)==16 && offsetof(MmuPageMapping,pageDelta)==20);
+
 static DynaCode *blockCheckFail;
-static DynaCode *checkBlockAddr;
 static DynaCode *checkBlockFpu;
 static DynaCode *linkBlockGenericStub;
 static DynaCode *linkBlockBranchStub;
@@ -288,6 +310,7 @@ public:
 	struct Miss42 {
         Label slow, resume;
         u32 pc, write;
+        const Register *guestAddress=nullptr;
         Miss42(u32 pc, u32 write) : pc(pc), write(write) {}
     };
     std::vector<std::unique_ptr<Miss42>> misses42;
@@ -304,7 +327,9 @@ public:
 		//printf("REC-ARM64 compiling %08x\n", block->addr);
 		jitWriteProtect(codeBuffer, false);
 		this->block = block;
-		CheckBlock(force_checks, block);
+        Label pcMismatch;
+        const bool inlinePC = mmu_enabled();
+        CheckBlock(force_checks, block, &pcMismatch);
 		
 		// run register allocator
 		regalloc.pinFloat42 = fp42;
@@ -1047,7 +1072,9 @@ public:
 		block->relink_offset = (u32)GetBuffer()->GetCursorOffset();
 		block->relink_data = 0;
 
-		const u32 exitSize = RelinkBlock(block);
+		emittingBlockExit=true;
+        const u32 exitSize = RelinkBlock(block);
+        emittingBlockExit=false;
         const auto tailStart = GetBuffer()->GetCursorOffset();
         if (cold) {
             Bind(&expired42);
@@ -1056,10 +1083,18 @@ public:
         }
         for (auto& miss : misses42) {
             Bind(&miss->slow);
+            if (miss->guestAddress) {
+                Mov(w0,*miss->guestAddress);
+            }
             Mov(w1,miss->write);
             Mov(w2,miss->pc);
             GenCallRuntime(mmuDynarecLookup);
             B(&miss->resume);
+        }
+        if (inlinePC) {
+            Bind(&pcMismatch);
+            Mov(w0,block->addr);
+            GenBranch(blockCheckFail);
         }
         auto *rbi = static_cast<DynaRBI *>(block);
         rbi->exitBytes42 = exitSize;
@@ -1352,7 +1387,70 @@ public:
 			Nop();
 	}
 
-	u32 RelinkBlock(RuntimeBlockInfo *block)
+    void emitPageCacheLookup(Label *miss) {
+        Tst(w29,0x80000001u);
+        B(ne,miss);
+        Mov(x2,reinterpret_cast<uintptr_t>(instructionPages));
+        Mov(x4,reinterpret_cast<uintptr_t>(&CCN_PTEH));
+        Mov(x5,reinterpret_cast<uintptr_t>(mmuTableGenerationPtr()));
+        Lsr(w1,w29,12);
+        Eor(w1,w1,Operand(w1,LSR,8));
+        And(w1,w1,255);
+        Add(x3,x2,Operand(x1,LSL,5));
+        Ldrb(w4,MemOperand(x4));
+        Ldr(w5,MemOperand(x5));
+        Ldp(x6,x0,MemOperand(x3,16));
+        And(w2,w29,0xfffff000u);
+        Orr(w2,w2,w4);
+        Cmp(w6,w2);
+        B(ne,miss);
+        Cmp(w0,w5);
+        B(ne,miss);
+        Lsr(x1,x6,32);
+        Add(w1,w1,w29);
+        Sub(x2,x28,offsetof(Sh4RCB,cntx));
+        Ubfx(w4,w1,1,23);
+        Ldr(x0,MemOperand(x2,x4,LSL,3));
+            // Preserve all LRU effects of the software lookup. No cached code pointer.
+            Ldp(x1,x2,MemOperand(x3));
+            Mov(x4,reinterpret_cast<uintptr_t>(&currentMmuPage));
+            Stp(x1,x2,MemOperand(x4));
+            Str(x6,MemOperand(x4,16));
+        Br(x0);
+    }
+    bool emittingBlockExit=false;
+
+    // Static, even P0 exits only. The target block still performs all its checks.
+    void emitSamePageLookup(Label *fallback) {
+        Label slow;
+        Ldr(w0,MemOperand(x28,offsetof(Sh4Context,CpuRunning)));
+        Cbz(w0,&slow);
+        Mov(x3,reinterpret_cast<uintptr_t>(&currentMmuPage));
+        Mov(x4,reinterpret_cast<uintptr_t>(&CCN_PTEH));
+        Ldp(w5,w6,MemOperand(x3,16));
+        Ldrb(w4,MemOperand(x4));
+        And(w0,w29,0xfffff000u);
+        Orr(w0,w0,w4);
+        Cmp(w0,w5);
+        B(ne,&slow);
+        Add(w1,w29,w6);
+        Sub(x3,x28,offsetof(Sh4RCB,cntx));
+        Ubfx(w4,w1,1,23);
+        Ldr(x0,MemOperand(x3,x4,LSL,3));
+        Br(x0);
+        Bind(&slow);
+        B(fallback);
+    }
+    void dispatchStaticTarget(RuntimeBlockInfo* block,u32 target) {
+        if (!emittingBlockExit || !mmu_enabled() || RAM_SIZE!=16_MB || block->temp_block ||
+            (target&0x80000001u) || ((block->vaddr^target)>>12)!=0) {
+            GenBranch(arm64_no_update);
+            return;
+        }
+        GenBranch(samePageDispatch);
+    }
+
+    u32 RelinkBlock(RuntimeBlockInfo *block)
 	{
 		ptrdiff_t start_offset = GetBuffer()->GetCursorOffset();
 		// The CpuRunning tests are needed when transitioning to disabled mmu
@@ -1386,7 +1484,7 @@ public:
 				{
 					Mov_2ops(w29, block->BranchBlock);
 					Str(w29, sh4_context_mem_operand(&sh4ctx.pc));
-					GenBranch(arm64_no_update);
+					dispatchStaticTarget(block,block->BranchBlock);
 				}
 			}
 			break;
@@ -1440,7 +1538,7 @@ public:
 					{
 						Mov_2ops(w29, block->BranchBlock);
 						Str(w29, sh4_context_mem_operand(&sh4ctx.pc));
-						GenBranch(arm64_no_update);
+						dispatchStaticTarget(block,block->BranchBlock);
 					}
 				}
 
@@ -1470,7 +1568,7 @@ public:
 					{
 						Mov_2ops(w29, block->NextBlock);
 						Str(w29, sh4_context_mem_operand(&sh4ctx.pc));
-						GenBranch(arm64_no_update);
+						dispatchStaticTarget(block,block->NextBlock);
 					}
 				}
 			}
@@ -1500,7 +1598,7 @@ public:
 			}
 			else
 			{
-				GenBranch(arm64_no_update);
+                GenBranch(arm64_no_update);
 				for (int i = 0 ; i < 5; i++)
 					Nop();
 			}
@@ -1519,7 +1617,7 @@ public:
 			GenCallRuntime(UpdateINTC);
 
 			Ldr(w29, sh4_context_mem_operand(&sh4ctx.pc));
-			GenBranch(arm64_no_update);
+            GenBranch(arm64_no_update);
 
 			break;
 
@@ -1584,23 +1682,27 @@ public:
     }
     void pinSave40()
 	{
+        if (pins40) {
 		for (unsigned i=0;i<16;i+=2)
 		{
 			const int h = i < 8 ? 19+i : i;
 			Stp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
 		}
 		Str(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+        }
         if (counter42) Str(w17,sh4_context_mem_operand(&sh4ctx.cycle_counter));
         if (fp42) saveFr42();
 	}
 	void pinReload40()
 	{
+        if (pins40) {
 		for (unsigned i=0;i<16;i+=2)
 		{
 			const int h = i < 8 ? 19+i : i;
 			Ldp(Register(h,32),Register(h+1,32),sh4_context_mem_operand(&sh4ctx.r[i]));
 		}
 		Ldr(w7,sh4_context_mem_operand(&sh4ctx.sr.T));
+        }
         if (counter42) Ldr(w17,sh4_context_mem_operand(&sh4ctx.cycle_counter));
         if (fp42) loadFr42();
 	}
@@ -1674,6 +1776,13 @@ public:
 		pins40 = window40 && virtmem::trace40Mode()=='R';
         counter42 = pins40 && (mask42() & Counter42);
         fp42 = pins40 && (mask42() & Float42);
+        useSqPageCache = mmu_enabled() && RAM_SIZE == 16_MB;
+        if (useSqPageCache) {
+            pins40 = true;
+            counter42 = true;
+            fp42 = false;
+            NOTICE_LOG(SH4,"EasyCast 0.3.3 ARM64 Full MMU gpr=1 fr=0 sq=1 ticks=1");
+        }
         NOTICE_LOG(SH4,"EasyCast CPU mask=%u cycle=%d fr=%d mmu=%d sq=1",
             mask42(),int(counter42),int(fp42),int(mmu_enabled()));
 		NOTICE_LOG(SH4,"EasyCast ARM64 mode=%c window=%d pins=%d mmu=%d",
@@ -1683,7 +1792,7 @@ public:
 		// Not yet compiled block stub
 		// WARNING: this function must be at a fixed address, or transitioning to mmu will fail (switch)
 		rdv_SetFailedToFindBlockHandler((void (*)())CC_RW2RX(GetCursorAddress<uintptr_t>()));
-		if (pins40)
+		if (hasPinnedState())
 		{
 			Label resume;
 			B(&resume);
@@ -1758,6 +1867,8 @@ public:
 			Bind(&reenterLabel);
 			Ldr(x28, MemOperand(sp));	// Set context
 			Mov(x27, reinterpret_cast<uintptr_t>(mmuAddressLUT));
+            // Also used for nonlocal return after an MMU exception.
+            if (hasPinnedState()) pinReload40();
 		}
 		else
 		{
@@ -1778,7 +1889,7 @@ public:
 		//
 		// void arm64_no_update()
 		//
-		Bind(&no_update);				// next_pc _MUST_ be on w29
+        Bind(&no_update);
 
 		Ldr(w0, MemOperand(x28, offsetof(Sh4Context, CpuRunning)));
 		Cbz(w0, &end_mainloop);
@@ -1811,13 +1922,51 @@ public:
                 Br(x0);
                 Bind(&translate);
             }
-            Mov(w0, w29);
-            GenCallRuntime(bm_GetCodeByVAddr);
+            if (RAM_SIZE==16_MB) {
+                // Inline only the existing FAST_MMU LRU hit. Never cache code pointers.
+                Label pageMiss,sharedPage;
+                Tst(w29,0x80000001u);
+                B(ne,&pageMiss);
+                Mov(x3,reinterpret_cast<uintptr_t>(&currentMmuPage));
+                Ldr(x4,MemOperand(x3));
+                Ldp(w5,w6,MemOperand(x3,8));
+                Cbz(x4,&pageMiss);
+                And(w0,w29,w5);
+                Cmp(w0,w6);
+                B(ne,&pageMiss);
+                Ldp(w6,w0,MemOperand(x4));
+                Tbnz(w0,1,&sharedPage);
+                Mov(x3,reinterpret_cast<uintptr_t>(&CCN_PTEH));
+                Ldrb(w3,MemOperand(x3));
+                And(w6,w6,255);
+                Cmp(w3,w6);
+                B(ne,&pageMiss);
+                Bind(&sharedPage);
+                Bic(w1,w29,w5);
+                And(w0,w0,0x1ffffc00);
+                Orr(w1,w1,w0);
+                Sub(x2,x28,offsetof(Sh4RCB,cntx));
+                Ubfx(w3,w1,1,23);
+                Ldr(x2,MemOperand(x2,x3,LSL,3));
+                Br(x2);
+                Bind(&pageMiss);
+            }
+            if (RAM_SIZE==16_MB) {
+                // Reach this only after the current LRU has failed and CpuRunning passed.
+                Label cacheMiss;
+                emitPageCacheLookup(&cacheMiss);
+                Bind(&cacheMiss);
+                Mov(w0,w29);
+                GenCallRuntime(lookupAndRememberBlock);
+            } else {
+                Mov(w0,w29);
+                GenCallRuntime(bm_GetCodeByVAddr);
+            }
 		}
 		Br(x0);
 
 		Bind(&end_mainloop);
-		if (pins40) pinSave40();
+		if (hasPinnedState()) pinSave40();
 		if (mmu_enabled())
 			// Pop context
 			Add(sp, sp, 16);
@@ -1847,7 +1996,7 @@ public:
         Ldr(w0, sh4_context_mem_operand(&sh4ctx.CpuRunning));
 		Cbz(w0, &end_mainloop);
 		Mov(x29, lr);				// Save link register in case we return
-		GenCallRuntime(easycast_idle::UpdateSystem);
+        GenCallRuntime(easycast_idle::UpdateSystem);
 		Cbnz(w0, &do_interrupts);
 		Mov(lr, x29);
 		if (counter42) Mov(w0,w17);
@@ -1885,15 +2034,7 @@ public:
 		Bind(&fpu_enabled);
 		Ret();
 
-		// MMU Block check: pc == vaddr
-		// w0: vaddr, w1: addr
-		checkBlockAddr = GetCursorAddress<DynaCode *>();
-		Ldr(w2, sh4_context_mem_operand(&sh4ctx.pc));
-		Cmp(w2, w0);
-		Mov(w0, w1);
 		Label blockCheckFailLabel;
-		B(&blockCheckFailLabel, ne);
-		Ret();
 
 		// Block check fail
 		// w0: addr
@@ -1968,8 +2109,12 @@ public:
 			emitWindowStubs40(GetLabelAddress<DynaCode *>(&writeStoreQueue32Label),
 				GetLabelAddress<DynaCode *>(&writeStoreQueue64Label));
 
-		FinalizeCode();
-		codeBuffer.advance(GetBuffer()->GetSizeInBytes());
+        if (mmu_enabled() && RAM_SIZE==16_MB) {
+            samePageDispatch=GetCursorAddress<DynaCode *>();
+            emitSamePageLookup(&no_update);
+        }
+        FinalizeCode();
+        codeBuffer.advance(GetBuffer()->GetSizeInBytes());
 
 		size_t unwindSize = unwinder.end(codeBuffer.getSize() - 128, (ptrdiff_t)CC_RW2RX(0));
 		verify(unwindSize <= 128);
@@ -2005,7 +2150,7 @@ private:
 	template <typename R, typename... P>
 	void GenCallRuntime(R (*function)(P...))
 	{
-		if (pins40) {
+		if (hasPinnedState()) {
 			Mov(x16, reinterpret_cast<uintptr_t>(function));
 			GenCall(pinThunk40);
 			return;
@@ -2038,7 +2183,7 @@ private:
    template <typename R, typename... P>
 	void GenBranchRuntime(R (*target)(P...), Condition cond = al)
 	{
-		if (pins40) {
+		if (hasPinnedState()) {
 			Label done;
 			if (cond!=al) B(&done, (Condition)((u32)cond^1));
 			Mov(x16, reinterpret_cast<uintptr_t>(target));
@@ -2090,7 +2235,30 @@ private:
 			B(&code_label, cond);
 	}
 
-	void genMmuLookup(const shil_opcode& op, u32 write)
+    void emitDataPageHit(const Register &va, Label *miss) {
+        Lsr(w1,va,12);
+        Ldr(w0,MemOperand(x27,x1,LSL,2));
+        Cbz(w0,miss);
+        Bfxil(w0,va,0,12);
+    }
+
+    bool emitMmuDataLookup(const shil_opcode& op, u32 write) {
+        if (!mmu_enabled() || !(mask42() & Mmu42) || RAM_SIZE!=16_MB) return false;
+        // The guest address must survive the page load and be passed to the miss handler.
+        const bool direct=op.rs3.is_null() && op.rs1.is_reg() && regalloc.IsAllocg(op.rs1);
+        const Register &va=direct ? regalloc.MapRegister(op.rs1) : GenMemAddr(op,&w2);
+        verify(va.GetCode()==2 || (va.GetCode()>=19 && va.GetCode()<=26) ||
+               (pins40 && va.GetCode()>=4 && va.GetCode()<=15));
+        const u32 pc=block->vaddr+op.guest_offs-(op.delay_slot?2:0);
+        auto miss=std::make_unique<Miss42>(pc,write);
+        miss->guestAddress=&va;
+        emitDataPageHit(va,&miss->slow);
+        Bind(&miss->resume);
+        misses42.emplace_back(std::move(miss));
+        return true;
+    }
+
+    void genMmuLookup(const shil_opcode& op, u32 write)
 	{
 		if (mmu_enabled())
 		{
@@ -2137,8 +2305,10 @@ private:
 		}
 		else
 		{
-			GenMemAddr(op, &w0);
-			genMmuLookup(op, 0);
+			if (!emitMmuDataLookup(op,0)) {
+                GenMemAddr(op, &w0);
+                genMmuLookup(op, 0);
+            }
 			if (!optimise || !GenReadMemoryFast(op, opid))
 				GenReadMemorySlow(op.size);
 		}
@@ -2351,9 +2521,10 @@ private:
 			if (!window40 && directAddress->GetCode() != w0.GetCode())
 				Mov(w0, *directAddress);
 		}
-		else
-			GenMemAddr(op, &w0);
-		genMmuLookup(op, 1);
+		else if (!emitMmuDataLookup(op,1)) {
+            GenMemAddr(op, &w0);
+            genMmuLookup(op, 1);
+        }
 
         const bool zeroValue = directAddress != nullptr && op.rs2.is_imm() && op.rs2._imm == 0;
         if (!zeroValue) {
@@ -2488,26 +2659,26 @@ private:
 		}
 		else
 		{
-			Ubfx(x7, x0, 0, 29);
-			Add(x7, x7, sizeof(Sh4Context), LeaveFlags);
+			Ubfx(x2, x0, 0, 29);
+			Add(x2, x2, sizeof(Sh4Context), LeaveFlags);
 		}
 
 		switch(op.size)
 		{
 		case 1:
-			Strb(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, x7));
+			Strb(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, directAddress != nullptr ? x7 : x2));
 			break;
 
 		case 2:
-			Strh(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, x7));
+			Strh(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, directAddress != nullptr ? x7 : x2));
 			break;
 
 		case 4:
-			Str(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, x7));
+			Str(zeroValue ? wzr : w1, MemOperand(directAddress != nullptr ? x27 : x28, directAddress != nullptr ? x7 : x2));
 			break;
 
 		case 8:
-			Str(zeroValue ? xzr : x1, MemOperand(directAddress != nullptr ? x27 : x28, x7));
+			Str(zeroValue ? xzr : x1, MemOperand(directAddress != nullptr ? x27 : x28, directAddress != nullptr ? x7 : x2));
 			break;
 		}
 		EnsureCodeSize(start_instruction, write_memory_rewrite_size);
@@ -2522,14 +2693,15 @@ private:
 		verify (GetCursorAddress<Instruction *>() - start_instruction == code_size * kInstructionSize);
 	}
 
-	void CheckBlock(bool force_checks, RuntimeBlockInfo* block)
+    void CheckBlock(bool force_checks, RuntimeBlockInfo* block, Label *pcMiss)
 	{
 		if (mmu_enabled())
 		{
-			// Verify that pc == block->vaddr
-			Mov(w0, block->vaddr);
-			Mov(w1, block->addr);
-			GenCall(checkBlockAddr);
+			// Use the authoritative PC, including after syscalls and block replacement.
+				Ldr(w2,sh4_context_mem_operand(&sh4ctx.pc));
+				Mov(w0,block->vaddr);
+				Cmp(w2,w0);
+				B(ne,pcMiss);
 		}
 
 		if (force_checks)
@@ -2583,9 +2755,9 @@ private:
 
 		if (mmu_enabled() && block->has_fpu_op)
 		{
-			// Verify that the FPU is enabled
-			Mov(w0, block->vaddr);
-			GenCall(checkBlockFpu);
+			// Keep the FD check after validation of the guest code.
+				Mov(w0, block->vaddr);
+				GenCall(checkBlockFpu);
 		}
 	}
 
