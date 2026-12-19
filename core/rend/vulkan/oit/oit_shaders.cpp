@@ -482,6 +482,25 @@ int fillAndSortFragmentArray(ivec2 coords)
 	{
 		float depth = PixelBuffer.pixels[idx].depth;
 		uint index = getPolyIndex(PixelBuffer.pixels[idx]);
+#if EASYCAST_BINARY_INSERT == 1
+        // Stable upper bound. Same depth, full index, tie order, and layer limit.
+        int lo=0;
+        int hi=count;
+        while (lo<hi)
+        {
+            int m=(lo+hi)/2;
+            uint prevIdx=pixel_list[m];
+            float otherDepth=PixelBuffer.pixels[prevIdx].depth;
+            uint otherKey=getPolyIndex(PixelBuffer.pixels[prevIdx]);
+            if (otherDepth>depth || (otherDepth==depth && otherKey>index))
+                hi=m;
+            else
+                lo=m+1;
+        }
+        for (int k=count; k>lo; --k)
+            pixel_list[k]=pixel_list[k-1];
+        pixel_list[lo]=idx;
+#else
 		int j = count - 1;
 		float jdepth = PixelBuffer.pixels[pixel_list[j]].depth;
 		uint jindex = getPolyIndex(PixelBuffer.pixels[pixel_list[j]]);
@@ -498,6 +517,7 @@ int fillAndSortFragmentArray(ivec2 coords)
 			}
 		}
 		pixel_list[j + 1] = idx;
+#endif
 		idx = PixelBuffer.pixels[idx].next;
 	}
 	return count;
@@ -905,6 +925,7 @@ vk::UniqueShaderModule OITShaderManager::compileShader(const FinalShaderParams& 
 		.addConstant("EASYCAST_OIT_X", easycast_oit::mode())
 		.addConstant("EASYCAST_OIT_LOCAL", easycast_oit::local() ? 1 : 0)
 		.addConstant("EASYCAST_OIT_SEL", easycast_oit::sel() ? 1 : 0)
+        .addConstant("EASYCAST_BINARY_INSERT", easycast_oit::envInt("EASYCAST_OIT_BINARY", 1) ? 1 : 0)
 		.addConstant("EASYCAST_PB_QUAL", easycast_oit::nc() ? "readonly" : "coherent")
 		.addConstant("USE_BDA", (int)params.useBDA)
 		.addSource(OITShaderHeader)
